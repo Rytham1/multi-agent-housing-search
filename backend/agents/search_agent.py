@@ -19,5 +19,5 @@ search_agent = Agent(
     instructions=INSTRUCTIONS,
     tools=[WebSearchTool()],
     # If your Agent class accepts a custom client, pass it here:
-    # client=client 
+    # client=client
 )
