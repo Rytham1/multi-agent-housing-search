@@ -4,14 +4,14 @@ import json
 from pathlib import Path
 import sys
 
-compute project root (Final Project) from this file location
+#compute project root (Final Project) from this file location
 PROJECT_ROOT = Path(file).resolve().parents[2]
 DEFAULT_INPUT = PROJECT_ROOT / "data" / "listings.json"
 DEFAULT_OUTPUT = PROJECT_ROOT / "data" / "affordable_listings.json"
 
-New function: This will get the location value from the listing, and find the distance
-between the listing and a given location (MU UC DAVIS) --> See if google maps API works for this
-Make this into a function tool
+# New function: This will get the location value from the listing, and find the distance
+# between the listing and a given location (MU UC DAVIS) --> See if google maps API works for this
+# Make this into a function tool
 def filter_and_save_listings(input_file, output_file, price_limit):
     input_path = Path(input_file)
 
@@ -49,12 +49,12 @@ def filter_and_save_listings(input_file, output_file, price_limit):
     return filtered_listings
 
 
---- How to use it ---
+# --- How to use it ---
 local_path = DEFAULT_INPUT
 export_path = DEFAULT_OUTPUT
 my_budget = 1000
 
-Run the function
+# Run the function
 budget_houses = filter_and_save_listings(local_path, export_path, my_budget)
 
 print(f"Successfully processed! Saved {len(budget_houses)} homes to {export_path}")
