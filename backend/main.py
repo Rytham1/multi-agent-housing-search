@@ -70,4 +70,7 @@ def get_listing(listing_id: str):
     listing = adapter.get_listing_by_id(listing_id)
     if listing is None:
         return JSONResponse(status_code=404, content={"error": "Listing not found"})
-    return {"listing": listing}
+    # ListingDetail.jsx reads `subleases`, `reviews`, and `similar` as siblings
+    # of `listing` and iterates over them. This dataset has no such records, so
+    # return empty arrays to keep the page from crashing on undefined.
+    return {"listing": listing, "subleases": [], "reviews": [], "similar": []}
