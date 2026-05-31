@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ListingImage } from './ImagePreviewInput.jsx';
 
 // PhotoGallery
 //
@@ -6,7 +7,7 @@ import { useEffect, useState } from 'react';
 // expose more thumbs by horizontal scroll, on desktop we grid them.
 // Clicking a photo opens a lightbox; left/right and ←/→ keys navigate.
 
-export default function PhotoGallery({ photos = [] }) {
+export default function PhotoGallery({ photos = [], seed }) {
   const [main, setMain] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
@@ -29,8 +30,12 @@ export default function PhotoGallery({ photos = [] }) {
 
   if (!photos.length) {
     return (
-      <div className="bg-cream-100 aspect-[4/3] rounded-2xl grid place-items-center text-ink-500">
-        No photos yet
+      <div className="bg-cream-100 aspect-[4/3] rounded-2xl overflow-hidden">
+        <ListingImage
+          seed={seed}
+          alt="Listing photo placeholder"
+          className="w-full h-full object-cover"
+        />
       </div>
     );
   }

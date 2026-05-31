@@ -115,7 +115,7 @@ export default function ListingDetailPage() {
           <button onClick={() => navigate(-1)} className="btn-ghost mb-3">
             ← Back
           </button>
-          <PhotoGallery photos={listing.photos} />
+          <PhotoGallery photos={listing.photos} seed={listing._id} />
         </div>
 
         <div>
@@ -460,7 +460,7 @@ export default function ListingDetailPage() {
                   to={`/listings/${s._id}`}
                   className="card overflow-hidden hover:shadow-md transition"
                 >
-                  <ListingImage src={s.photos?.[0]} alt={s.name} className="w-full h-32 object-cover" />
+                  <ListingImage src={s.photos?.[0]} seed={s._id} alt={s.name} className="w-full h-32 object-cover" />
                   <div className="p-3">
                     <div className="font-medium">{s.name}</div>
                     <div className="text-xs text-ink-500">{s.address}</div>

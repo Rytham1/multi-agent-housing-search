@@ -126,9 +126,26 @@
   animation: resultsCardIn 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
 }
 
+/* Whole-panel slide-in used when the assistant finishes intake and the
+   results column appears for the first time. */
+@keyframes resultsReveal {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+.results-reveal {
+  animation: resultsReveal 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
 /* Respect users who prefer reduced motion — drop the slide, keep the fade. */
 @media (prefers-reduced-motion: reduce) {
-  .results-card-enter {
+  .results-card-enter,
+  .results-reveal {
     animation-duration: 0.01s;
     transform: none;
   }

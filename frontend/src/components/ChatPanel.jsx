@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import PromptChips, { PROMPT_CHIPS } from './PromptChips.jsx';
 
-// Left-side conversation panel for the post-search view. Shows the user's
-// submitted prompt as a chat bubble, an assistant acknowledgement, and a
-// big rounded composer so they can refine the search. We don't have a real
-// AI backend wired up, so "send" just becomes another search submission.
+// Left-side conversation panel for the guided-intake view. Renders the real
+// transcript (user turns + the assistant's questions/answers from the
+// /chat/search-intake endpoint) plus a composer. While a turn is in flight we
+// show a small typing indicator.
 
 function SendIcon({ className = 'w-4 h-4' }) {
   return (
@@ -25,7 +25,7 @@ function SparkIcon({ className = 'w-3.5 h-3.5' }) {
 
 export default function ChatPanel({
   messages,
-  resultCount,
+  loading,
   onSubmit,
   onChipClick,
   onReset,
@@ -45,7 +45,7 @@ export default function ChatPanel({
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, resultCount]);
+  }, [messages, loading]);
 
   function submit() {
     const trimmed = value.trim();
@@ -97,26 +97,16 @@ export default function ChatPanel({
           </Bubble>
         ))}
 
-        {messages.length > 0 && (
-          <Bubble role="assistant" subtle>
-            <span className="font-medium text-ink-900">
-              {resultCount > 0
-                ? `Found ${resultCount} ${
-                    resultCount === 1 ? 'match' : 'matches'
-                  } in Davis →`
-                : 'No matches yet. Try refining the prompt.'}
-            </span>
-          </Bubble>
-        )}
+        {loading && <TypingBubble />}
 
-        {/* Suggestion chips inside the chat — same set as the landing,
-            useful for one-tap refinement. */}
-        {messages.length <= 2 && (
+        {/* Example prompts inside the chat — handy for one-tap answers while
+            the assistant is still collecting details. */}
+        {messages.length <= 1 && (
           <div className="pt-2">
             <div className="text-[11px] uppercase tracking-wider text-ink-300 mb-2">
-              Try refining with
+              Try one of these
             </div>
-            <PromptChips compact onPick={(chip) => onChipClick(chip)} />
+            <PromptChips compact onPick={(text) => onChipClick(text)} />
           </div>
         )}
       </div>
@@ -171,6 +161,20 @@ function Bubble({ role, children, subtle }) {
         }`}
       >
         {children}
+      </div>
+    </div>
+  );
+}
+
+function TypingBubble() {
+  return (
+    <div className="flex justify-start">
+      <div className="rounded-2xl rounded-bl-md bg-cream-50 border border-cream-200 px-4 py-3">
+        <div className="flex items-center gap-1">
+          <span className="w-1.5 h-1.5 rounded-full bg-ink-300 animate-bounce [animation-delay:-0.3s]" />
+          <span className="w-1.5 h-1.5 rounded-full bg-ink-300 animate-bounce [animation-delay:-0.15s]" />
+          <span className="w-1.5 h-1.5 rounded-full bg-ink-300 animate-bounce" />
+        </div>
       </div>
     </div>
   );

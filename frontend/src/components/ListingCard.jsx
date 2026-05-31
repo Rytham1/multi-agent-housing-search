@@ -70,6 +70,7 @@ export default function ListingCard({ listing, highlighted, onHover, onLeave }) 
         <div className="w-40 h-32 sm:w-44 sm:h-36 shrink-0 rounded-xl bg-ink-100 overflow-hidden relative">
           <ListingImage
             src={listing.photos?.[0]}
+            seed={listing._id}
             alt={listing.name}
             className="w-full h-full object-cover"
           />
@@ -110,6 +111,11 @@ export default function ListingCard({ listing, highlighted, onHover, onLeave }) 
                 : `${listing.bathroomsMin}–${listing.bathroomsMax} ba`}
             </span>
             {listing.petFriendly && <span className="chip-sage">pet-friendly</span>}
+            {typeof listing.distanceMiles === 'number' && (
+              <span className="chip-sage">
+                {listing.distanceMiles} mi to campus
+              </span>
+            )}
           </div>
 
           {listing.rating > 0 && (

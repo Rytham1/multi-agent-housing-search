@@ -114,9 +114,9 @@ export default function HeroSearch({ onSubmit, onChipClick }) {
               </div>
 
               <PromptChips
-                onPick={(chip) => {
-                  setValue(chip.display);
-                  onChipClick(chip);
+                onPick={(text) => {
+                  setValue('');
+                  onChipClick(text);
                 }}
               />
             </div>

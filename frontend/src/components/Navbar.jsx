@@ -1,4 +1,4 @@
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 
 function HouseIcon({ className = 'w-5 h-5' }) {
@@ -29,6 +29,16 @@ function PersonIcon({ className = 'w-5 h-5' }) {
 export default function Navbar() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+
+  // Clicking the Hone wordmark always lands on the home/chat start. When we're
+  // already on "/", a same-URL <Link> won't remount HomePage, so we fire an
+  // event HomePage listens for and resets its chat state to the hero.
+  function handleHomeClick() {
+    if (location.pathname === '/') {
+      window.dispatchEvent(new Event('hone:home-reset'));
+    }
+  }
 
   const dashboardLink =
     user?.role === 'admin'
@@ -40,7 +50,11 @@ export default function Navbar() {
   return (
     <header className="bg-white/85 backdrop-blur border-b border-ink-100/70 sticky top-0 z-[2100]">
       <div className="max-w-[1600px] mx-auto flex items-center gap-4 px-4 sm:px-6 py-3">
-        <Link to="/" className="flex items-center gap-1.5 text-ink-900 hover:opacity-80">
+        <Link
+          to="/"
+          onClick={handleHomeClick}
+          className="flex items-center gap-1.5 text-ink-900 hover:opacity-80"
+        >
           <span className="wordmark">hone</span>
           <HouseIcon className="w-5 h-5 text-sage-600" />
         </Link>

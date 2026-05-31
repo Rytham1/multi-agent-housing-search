@@ -131,7 +131,7 @@ export default function AdminDashboardPage() {
             ) : (
               data.listings.map((l) => (
                 <div key={l._id} className="card p-3 flex items-center gap-3">
-                  <ListingImage src={l.photos?.[0]} alt="" className="w-16 h-16 object-cover rounded-lg" />
+                  <ListingImage src={l.photos?.[0]} seed={l._id} alt="" className="w-16 h-16 object-cover rounded-lg" />
                   <div className="flex-1 min-w-0">
                     <div className="font-medium text-sm">{l.name}</div>
                     <div className="text-xs text-ink-500 truncate">{l.address}</div>
@@ -396,7 +396,7 @@ export default function AdminDashboardPage() {
         <div className="grid sm:grid-cols-2 gap-3">
           {allListings.map((l) => (
             <div key={l._id} className="card p-3 flex gap-3">
-              <ListingImage src={l.photos?.[0]} alt="" className="w-20 h-20 object-cover rounded-lg" />
+              <ListingImage src={l.photos?.[0]} seed={l._id} alt="" className="w-20 h-20 object-cover rounded-lg" />
               <div className="flex-1 text-sm min-w-0">
                 <div className="font-medium truncate">{l.name}</div>
                 <div className="text-xs text-ink-500 truncate">{l.address}</div>
