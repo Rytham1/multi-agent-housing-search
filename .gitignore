@@ -216,3 +216,17 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Node / frontend
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS files
+.DS_Store
+
+# The "lib/" rule near the top is a Python packaging rule and unintentionally
+# matches the frontend source folder frontend/src/lib/. Re-include it so
+# helper modules (e.g. support.jsx, sampleListings.js) stay tracked.
+!frontend/src/lib/

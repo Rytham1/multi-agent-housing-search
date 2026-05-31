@@ -91,7 +91,10 @@ export default function ListingDetailPage() {
   if (error) return <div className="p-12 text-center text-red-600">Error: {error}</div>;
   if (!data) return null;
 
-  const { listing, subleases, reviews, similar } = data;
+  // The backend currently returns only `{ listing }`; the related collections
+  // may be absent. Default them to empty arrays so the filter/map/length calls
+  // below (and the ErrorBoundary) never hit `undefined`.
+  const { listing, subleases = [], reviews = [], similar = [] } = data;
   const plans = listing.floorPlans || [];
   const visiblePlans =
     activePlan === 'all' ? plans : plans.filter((p) => p.bedrooms === Number(activePlan));
