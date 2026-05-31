@@ -1,60 +1,121 @@
-# FOR THIS AGENT, WE NEED TO FILTER THROUGH THE data/listing.json
-# Use temp values, for exampple #1300, find all houses that have price less than or equal to 1300 
+import asyncio
 import json
-from pathlib import Path
+import math
+import os
 import sys
+from pathlib import Path
+from openai import AsyncOpenAI
+from agents import Agent, Runner, RunConfig, function_tool, OpenAIChatCompletionsModel
 
-#compute project root (Final Project) from this file location
-PROJECT_ROOT = Path(file).resolve().parents[2]
+# Compute project root from this file location
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_INPUT = PROJECT_ROOT / "data" / "listings.json"
 DEFAULT_OUTPUT = PROJECT_ROOT / "data" / "affordable_listings.json"
 
-# New function: This will get the location value from the listing, and find the distance
-# between the listing and a given location (MU UC DAVIS) --> See if google maps API works for this
-# Make this into a function tool
-def filter_and_save_listings(input_file, output_file, price_limit):
-    input_path = Path(input_file)
+# Center anchor point for spatial filtering (UC Davis Memorial Union)
+CAMPUS_LAT = 38.5382
+CAMPUS_LNG = -121.7617
 
-    # fallback to project data file if the given path does not exist
-    if not input_path.exists():
-        print(f"Input file not found: {input_path}", file=sys.stderr)
-        print(f"Trying default: {DEFAULT_INPUT}", file=sys.stderr)
-        if DEFAULT_INPUT.exists():
-            input_path = DEFAULT_INPUT
-        else:
-            raise FileNotFoundError(
-                f"Could not find {input_file} or {DEFAULT_INPUT}"
-            )
 
-    # load the data from my JSON file
-    with open(input_path, "r") as f:
+def _haversine_miles(lat1, lng1, lat2, lng2):
+    """Pure backend math utility: Great-circle distance calculation in miles."""
+    if None in (lat1, lng1, lat2, lng2):
+        return None
+    r = 3958.8  # Earth radius in miles
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlmb = math.radians(lng2 - lng1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dlmb / 2) ** 2
+    return round(r * 2 * math.asin(math.sqrt(a)), 1)
+
+
+@function_tool
+def filter_listings_agent_tool(max_price: int, max_distance: float = None) -> str:
+    """
+    Filters the raw listings database by price and distance from the UC Davis campus.
+    Saves the subset to disk and returns a JSON payload summary for agent reasoning.
+    
+    Args:
+        max_price: The maximum rent price ceiling allowed.
+        max_distance: Optional maximum radius in miles from UC Davis campus center.
+    """
+    if not DEFAULT_INPUT.exists():
+        return json.dumps({"error": f"Source listings file missing at {DEFAULT_INPUT}"})
+
+    with open(DEFAULT_INPUT, "r") as f:
         listings = json.load(f)
 
-    # Filter through the listings
     filtered_listings = []
+
     for house in listings:
-        house_price = house.get("price", float("inf"))
-        if house_price < price_limit:
-            filtered_listings.append(house)
+        # 1. Price filtering condition
+        price = house.get("price")
+        if price is None or price > max_price:
+            continue
 
-    output_path = Path(output_file)
+        # 2. Distance filtering condition (Calculated on the fly)
+        distance = _haversine_miles(
+            house.get("latitude"), house.get("longitude"), CAMPUS_LAT, CAMPUS_LNG
+        )
+        
+        if max_distance is not None:
+            if distance is None or distance > max_distance:
+                continue
 
-    # ensure parent directory exists
-    output_path.parent.mkdir(parents=True, exist_ok=True)
+        # Append raw dictionary data with the newly added backend distance metric
+        house_copy = house.copy()
+        house_copy["distanceFromCampusMiles"] = distance
+        filtered_listings.append(house_copy)
 
-    # Write out using standard 4-space indentation
-    with open(output_path, "w") as f:
+    # Sort results by proximity to campus
+    filtered_listings.sort(key=lambda x: (x.get("distanceFromCampusMiles") is None, x.get("distanceFromCampusMiles") or 0))
+
+    # Write data snapshot out for other pipeline agents to access
+    DEFAULT_OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+    with open(DEFAULT_OUTPUT, "w") as f:
         json.dump(filtered_listings, f, indent=4)
 
-    return filtered_listings
+    # Return structured data to the LLM agent context window
+    return json.dumps(filtered_listings)
 
 
-# --- How to use it ---
-local_path = DEFAULT_INPUT
-export_path = DEFAULT_OUTPUT
-my_budget = 1000
+# --- Multi-Agent Node Architecture ---
 
-# Run the function
-budget_houses = filter_and_save_listings(local_path, export_path, my_budget)
+ollama_client = AsyncOpenAI(
+    base_url="http://localhost:11434/v1",
+    api_key="ollama",
+)
 
-print(f"Successfully processed! Saved {len(budget_houses)} homes to {export_path}")
+ollama_model = OpenAIChatCompletionsModel(
+    model="llama3.1",
+    openai_client=ollama_client,
+)
+
+search_agent = Agent(
+    name="Filter Agent",
+    model=ollama_model,
+    instructions=(
+        "You are the Filter Agent. Your objective is to filter a raw dataset matching user criteria.\n"
+        "1. Extract numerical budget limits and maximum distance requirements from incoming requests.\n"
+        "2. Execute 'filter_listings_agent_tool' using those parameters to run the database check.\n"
+        "3. Provide a concise summaries of properties matching the criteria to pass along to the next agent."
+    ),
+    tools=[filter_listings_agent_tool],
+)
+
+
+async def main():
+    # Example input targeting your raw dataset attributes
+    user_query = "Give me all listings under $3600 that are within 1.5 miles of campus."
+    
+    result = await Runner.run(
+        search_agent,
+        user_query,
+        run_config=RunConfig(tracing_disabled=True),
+    )
+    print("\n--- AGENT SEARCH OUTPUT ---")
+    print(result.final_output)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
