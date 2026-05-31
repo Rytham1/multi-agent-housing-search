@@ -6,9 +6,15 @@ import asyncio
 
 from dataclasses import dataclass
 from agents.run_context import RunContextWrapper
+from agents.memory import SQLiteSession
+
+session = SQLiteSession("davis-housing-chat")  # in-memory unless you pass a file path
 
 # load_dotenv()
-# CONSIDER ADDING SESSIONS FOR MEMORY PERSISTENCE
+# CONSIDER ADDING SESSIONS FOR MEMORY PERSISTENCE (DONE)
+# ADD caching, for houses we've alredy looked at with search, imagine we do search for pool, save the result in the listings.json (in our data), so we dont have to websearch again and cna get faster results 
+# Perform data loading evrey week, so we only hit rentcast api once a week
+# Help find contact informaitn for the owner/manager of the house or share website detials for the house.
 
 ollama_client = AsyncOpenAI(
     base_url="http://localhost:11434/v1",
@@ -51,6 +57,8 @@ def set_bedrooms(ctx: RunContextWrapper[HousingContext], bedrooms: int) -> str:
 
 @function_tool
 def set_distance_from_campus(ctx: RunContextWrapper[HousingContext], distance_from_campus: float) -> str:
+    # THEY CAN GIVE A TIME, IF THEY DO, ASK THEM ARE THEY BIKING, WALKING, DRIVING, ETC.?? and convert to miles accordingly.
+
     """Save the distance from campus the student is willing to live."""
     ctx.context.distance_from_campus = distance_from_campus
     if ctx.context.price is None:
@@ -70,7 +78,7 @@ supervisor_agent = Agent[HousingContext](
     name="Supervisor Agent",
     model=ollama_model,
     instructions=(
-        "EVERY turn, your FIRST action must be call get_housing_context. Then: - If the student's message contains a number or answer, call the matching tool (budget → set_budget, bedrooms → set_bedrooms, miles → set_distance_from_campus). - If a bare number could mean miles OR dollars, use get_housing_context: if distance is missing and they were just asked about miles, use set_distance_from_campus. - After saving, ask for ONE still-missing field (any order is OK)."
+        "EVERY turn, your FIRST action must be call get_housing_context. Then: - If the student's message contains a number or answer, call the matching tool (budget → set_budget, bedrooms → set_bedrooms, miles → set_distance_from_campus). - If a bare number could mean miles OR dollars, use get_housing_context: if distance is missing and they were just asked about miles, use set_distance_from_campus. - After saving, ask for ONE still-missing field (any order is OK). \n"
         "You collect 3 things: budget, bedrooms, max miles from campus.\n"
         "After each tool call, your reply MUST ask for the NEXT missing item:\n"
         "- Missing bedrooms → ask: How many bedrooms do you need?\n"
@@ -83,12 +91,14 @@ supervisor_agent = Agent[HousingContext](
     tools=[set_budget, set_bedrooms, set_distance_from_campus, get_housing_context],
 )
 
+
 def is_ready(ctx: HousingContext) -> bool:
     return (
         ctx.price is not None
         and ctx.bedrooms is not None
         and ctx.distance_from_campus is not None
     )
+
 
 async def main():
     housing_context = HousingContext()
@@ -99,6 +109,7 @@ async def main():
             supervisor_agent,
             user_message, 
             context=housing_context,
+            session=session,
             run_config=RunConfig(tracing_disabled=True),
         )
 
