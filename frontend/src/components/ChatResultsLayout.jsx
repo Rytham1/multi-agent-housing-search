@@ -1,16 +1,17 @@
 import ChatPanel from './ChatPanel.jsx';
 import ResultsPanel from './ResultsPanel.jsx';
 
-// Two-column post-search shell: chat on the left, listing results on the
-// right. Deliberately does NOT render the map or the old filter pill row —
-// those still exist in the codebase (MapView, FilterBar) but aren't part
-// of this flow anymore.
+// Two-column post-search shell: guided chat on the left, listing results on
+// the right. The results column stays in a "still collecting" placeholder
+// state until the assistant has budget + bedrooms + distance, at which point
+// the listing cards slide in.
 
 export default function ChatResultsLayout({
   messages,
+  collected,
+  complete,
   listings,
   loading,
-  usingSample,
   hoverId,
   setHoverId,
   onSubmit,
@@ -23,7 +24,7 @@ export default function ChatResultsLayout({
       <div className="lg:w-[460px] xl:w-[520px] lg:min-h-0 lg:h-full max-h-[55vh] lg:max-h-none border-b lg:border-b-0 border-ink-100">
         <ChatPanel
           messages={messages}
-          resultCount={listings.length}
+          loading={loading}
           onSubmit={onSubmit}
           onChipClick={onChipClick}
           onReset={onReset}
@@ -35,7 +36,8 @@ export default function ChatResultsLayout({
         <ResultsPanel
           listings={listings}
           loading={loading}
-          usingSample={usingSample}
+          complete={complete}
+          collected={collected}
           hoverId={hoverId}
           setHoverId={setHoverId}
           onReset={onReset}

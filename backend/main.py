@@ -64,6 +64,29 @@ def list_listings(request: Request):
     return {"listings": listings, "total": len(listings)}
 
 
+@app.post("/api/chat/search-intake")
+async def search_intake(request: Request):
+    """Guided housing-assistant turn.
+
+    A deterministic stand-in for the conversational supervisor agent. The
+    frontend posts the latest user message plus the fields collected so far;
+    we parse out budget/bedrooms/distance, ask for whatever is still missing,
+    and only return matching listings once all three are known.
+
+    Request:  { "message": "2 bd under 2000", "collected": {budget, bedrooms, distance} }
+    Response: { "assistant": str, "collected": {...}, "complete": bool, "listings": [...] }
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    message = body.get("message", "") if isinstance(body, dict) else ""
+    collected = body.get("collected") if isinstance(body, dict) else None
+    if not isinstance(collected, dict):
+        collected = {}
+    return adapter.intake_step(message, collected)
+
+
 @app.get("/api/listings/{listing_id}")
 def get_listing(listing_id: str):
     """Return a single listing. Shape matches ListingDetail.jsx (`data.listing`)."""

@@ -1,51 +1,28 @@
-// Curated quick-start chips for the hero composer. Each chip has a display
-// string the user "typed" and a filters object that maps onto the existing
-// Hone listings API. No new backend wiring needed — we just preset the
-// search/filter state.
+// Quick-start example prompts for the chat composer. Each chip is just a
+// message the user "types" — clicking one runs the exact same guided-intake
+// flow as typing it by hand, so the chips carry real budget / bedroom /
+// distance values for the assistant to parse.
 
 export const PROMPT_CHIPS = [
-  {
-    id: 'pet',
-    display: 'Find pet-friendly apartments',
-    filters: { petFriendly: true, longTerm: true },
-  },
-  {
-    id: 'sublease',
-    display: 'Show subleases near campus',
-    filters: { sublease: true, maxBusMinutes: 10 },
-  },
-  {
-    id: '2bd',
-    display: 'I need a 2 bedroom under $2500',
-    filters: { bedrooms: 2, priceMax: 2500 },
-  },
-  {
-    id: 'commute',
-    display: 'Best commute to UC Davis',
-    filters: { maxBusMinutes: 10 },
-  },
-  {
-    id: 'rating',
-    display: 'Apartments with good ratings',
-    filters: { rating: 4 },
-  },
+  '2 bedroom under $2,500 within 3 miles',
+  'Studio under $1,800',
+  '3 bedrooms under $3,000 within 5 miles',
+  '1 bedroom, max $2,000, within 1 mile of campus',
 ];
 
 export default function PromptChips({ onPick, compact = false }) {
   return (
     <div
-      className={`mt-4 flex flex-wrap gap-2 ${
-        compact ? '' : 'sm:mt-5'
-      }`}
+      className={`mt-4 flex flex-wrap gap-2 ${compact ? '' : 'sm:mt-5'}`}
     >
-      {PROMPT_CHIPS.map((chip) => (
+      {PROMPT_CHIPS.map((text) => (
         <button
-          key={chip.id}
+          key={text}
           type="button"
-          onClick={() => onPick(chip)}
+          onClick={() => onPick(text)}
           className="group rounded-chip bg-white border border-ink-100 px-3.5 py-1.5 text-sm text-ink-700 hover:border-sage-300 hover:bg-sage-50 hover:text-ink-900 transition shadow-chip"
         >
-          {chip.display}
+          {text}
         </button>
       ))}
     </div>

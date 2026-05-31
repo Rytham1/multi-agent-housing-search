@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react';
 import ListingCard from './ListingCard.jsx';
 
-// Right-side results panel for the post-search view. Owns the soft fallback
-// banner (when we're rendering sample data because the API failed) and a
-// gentle stagger-in animation so cards "pop" when results refresh.
+// Right-side results panel for the guided-intake view.
+//
+//   * Before intake is complete it shows a progress placeholder (which of the
+//     three values the assistant still needs) — no listing cards yet.
+//   * Once complete it slides in the matching cards with a gentle stagger.
 
 export default function ResultsPanel({
   listings,
   loading,
-  usingSample,
+  complete,
+  collected,
   hoverId,
   setHoverId,
   onReset,
@@ -19,8 +22,14 @@ export default function ResultsPanel({
     setAnimKey((k) => k + 1);
   }, [listings]);
 
+  // Until the assistant has budget + bedrooms + distance, keep the results
+  // column in its "still chatting" placeholder state.
+  if (!complete) {
+    return <IntakePlaceholder collected={collected} />;
+  }
+
   return (
-    <div className="flex flex-col h-full bg-cream-50/40">
+    <div className="flex flex-col h-full bg-cream-50/40 results-reveal">
       {/* Header */}
       <div className="px-5 sm:px-8 pt-6 pb-4 flex items-baseline justify-between">
         <div>
@@ -28,7 +37,7 @@ export default function ResultsPanel({
             {loading ? 'Searching Davis…' : `${listings.length} matches`}
           </h2>
           <p className="text-xs text-ink-500 mt-0.5">
-            Sorted by relevance · Davis, CA
+            Closest to campus first · Davis, CA
           </p>
         </div>
         {!loading && listings.length > 0 && (
@@ -38,23 +47,11 @@ export default function ResultsPanel({
         )}
       </div>
 
-      {usingSample && !loading && (
-        <div className="mx-5 sm:mx-8 mb-3 rounded-2xl border border-cream-200 bg-white px-4 py-3 text-xs text-ink-700 shadow-soft">
-          <span className="font-medium text-ink-900">Showing sample matches.</span>{' '}
-          We couldn’t reach the live listings service right now — here’s a
-          preview so you can keep exploring.
-        </div>
-      )}
-
       {/* Cards */}
       <div className="flex-1 overflow-y-auto px-5 sm:px-8 pb-8 space-y-3">
-        {loading && (
-          <SkeletonList />
-        )}
+        {loading && <SkeletonList />}
 
-        {!loading && listings.length === 0 && (
-          <EmptyState onReset={onReset} />
-        )}
+        {!loading && listings.length === 0 && <EmptyState onReset={onReset} />}
 
         {!loading &&
           listings.map((l, i) => (
@@ -71,6 +68,74 @@ export default function ResultsPanel({
               />
             </div>
           ))}
+      </div>
+    </div>
+  );
+}
+
+// Shown while the assistant is still collecting the three required values.
+// Each row ticks green as its value lands so the user sees progress.
+function IntakePlaceholder({ collected }) {
+  const c = collected || {};
+  const rows = [
+    {
+      label: 'Budget',
+      done: c.budget != null,
+      value: c.budget != null ? `under $${Number(c.budget).toLocaleString()}` : null,
+    },
+    {
+      label: 'Bedrooms',
+      done: c.bedrooms != null,
+      value:
+        c.bedrooms != null
+          ? c.bedrooms === 0
+            ? 'studio'
+            : `${c.bedrooms} bedroom${c.bedrooms === 1 ? '' : 's'}`
+          : null,
+    },
+    {
+      label: 'Distance from campus',
+      done: c.distance != null,
+      value: c.distance != null ? `within ${c.distance} miles` : null,
+    },
+  ];
+
+  return (
+    <div className="flex flex-col h-full items-center justify-center bg-cream-50/40 px-6 text-center">
+      <div className="text-4xl mb-3">🔎</div>
+      <h2 className="text-lg font-semibold text-ink-900 tracking-tight">
+        Let’s narrow it down
+      </h2>
+      <p className="text-sm text-ink-500 mt-1 max-w-xs">
+        Answer a couple of quick questions on the left and your matches will
+        appear here.
+      </p>
+
+      <div className="mt-6 w-full max-w-xs space-y-2">
+        {rows.map((r) => (
+          <div
+            key={r.label}
+            className={`flex items-center gap-3 rounded-2xl border px-4 py-3 text-left transition ${
+              r.done
+                ? 'bg-white border-sage-200 shadow-soft'
+                : 'bg-white/60 border-ink-100'
+            }`}
+          >
+            <span
+              className={`w-5 h-5 shrink-0 rounded-full grid place-items-center text-white text-[11px] ${
+                r.done ? 'bg-sage-500' : 'bg-ink-100 text-ink-300'
+              }`}
+            >
+              {r.done ? '✓' : ''}
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-ink-900">{r.label}</div>
+              <div className="text-[11px] text-ink-500 truncate">
+                {r.value || 'Not set yet'}
+              </div>
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );

@@ -1,136 +1,103 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client.js';
 import HeroSearch from '../components/HeroSearch.jsx';
 import ChatResultsLayout from '../components/ChatResultsLayout.jsx';
-import { SAMPLE_LISTINGS } from '../lib/sampleListings.js';
 
-// Hone homepage:
+// Hone homepage — a guided AI-style housing assistant:
 //
-//   1. mode === 'hero'    — Layla-inspired landing with big chat box +
-//                           prompt chips. Map and old filter bar are NOT
-//                           rendered here.
-//   2. mode === 'explore' — Chat panel on the left, listing results on the
-//                           right. No map, no filter pill row.
+//   1. mode === 'hero'    — Layla-inspired landing with the big chat box +
+//                           example prompt chips.
+//   2. mode === 'explore' — Chat panel on the left collecting three values
+//                           (budget, bedrooms, distance from campus). The
+//                           results column only fills with listing cards once
+//                           the assistant has all three.
 //
-// The listings API call still uses the same /listings endpoint, but if it
-// fails we silently fall back to SAMPLE_LISTINGS and surface a friendly
-// banner instead of a raw red error.
+// Every user turn (typed text OR a chip) goes through the same backend
+// endpoint, POST /api/chat/search-intake, which parses the message, asks for
+// whatever is still missing, and returns matching listings when complete.
+
+const EMPTY_COLLECTED = { budget: null, bedrooms: null, distance: null };
 
 export default function HomePage() {
   const [mode, setMode] = useState('hero');
-  const [filters, setFilters] = useState({});
-  const [query, setQuery] = useState('');
   const [messages, setMessages] = useState([]); // [{ id, role, text }]
+  const [collected, setCollected] = useState(EMPTY_COLLECTED);
+  const [complete, setComplete] = useState(false);
   const [listings, setListings] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [usingSample, setUsingSample] = useState(false);
   const [hoverId, setHoverId] = useState(null);
 
   // Used to assign stable ids to chat messages without pulling in uuid.
   const msgIdRef = useRef(0);
   const nextMsgId = () => `m-${++msgIdRef.current}`;
 
-  const queryString = useMemo(() => {
-    const p = new URLSearchParams();
-    if (query) p.set('q', query);
-    if (filters.longTerm) p.set('longTerm', 'true');
-    if (filters.sublease) p.set('sublease', 'true');
-    if (filters.bedrooms) p.set('bedrooms', String(filters.bedrooms));
-    if (filters.priceMin) p.set('priceMin', String(filters.priceMin));
-    if (filters.priceMax) p.set('priceMax', String(filters.priceMax));
-    if (filters.rating) p.set('rating', String(filters.rating));
-    if (filters.maxBusMinutes)
-      p.set('maxBusMinutes', String(filters.maxBusMinutes));
-    if (filters.petFriendly) p.set('petFriendly', 'true');
-    const s = p.toString();
-    return s ? `?${s}` : '';
-  }, [filters, query]);
-
-  // Fetch listings whenever the filters/query change AND we're in explore
-  // mode. On the hero screen we skip the fetch — there's nothing to render
-  // it into, and it avoids surprising 500s before the user has done anything.
+  // The Hone logo dispatches this event when it's clicked while already on the
+  // homepage (a same-URL <Link> doesn't remount us), so we reset to the hero.
   useEffect(() => {
-    if (mode !== 'explore') return;
-    let cancelled = false;
-    setLoading(true);
-    setUsingSample(false);
-    api
-      .get(`/listings${queryString}`)
-      .then((data) => {
-        if (cancelled) return;
-        const live = Array.isArray(data?.listings) ? data.listings : [];
-        if (live.length === 0) {
-          // The API succeeded but returned nothing — leave the panel empty
-          // (the EmptyState in ResultsPanel handles this). Do NOT flip to
-          // sample data here; an empty result is a valid answer.
-          setListings([]);
-        } else {
-          setListings(live);
-        }
-      })
-      .catch((err) => {
-        // Don't let raw "Request failed: 500" dominate the UI. Log for the
-        // developer, surface sample data so the redesign is still reviewable.
-        // eslint-disable-next-line no-console
-        console.error('[hone] /listings failed, using sample data:', err);
-        if (cancelled) return;
-        setListings(SAMPLE_LISTINGS);
-        setUsingSample(true);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [queryString, mode]);
+    const onReset = () => resetToHero();
+    window.addEventListener('hone:home-reset', onReset);
+    return () => window.removeEventListener('hone:home-reset', onReset);
+  }, []);
 
-  function handleHeroSubmit(text) {
-    setQuery(text);
-    appendUserMessage(text);
-    setMode('explore');
-  }
-
-  function handleHeroChip(chip) {
-    setFilters((prev) => ({ ...prev, ...chip.filters }));
-    setQuery('');
-    appendUserMessage(chip.display);
-    setMode('explore');
-  }
-
-  function handleChatSubmit(text) {
-    setQuery(text);
-    appendUserMessage(text);
-  }
-
-  function handleChatChip(chip) {
-    setFilters((prev) => ({ ...prev, ...chip.filters }));
-    // Don't pass chip text to the API — it isn't a real address/name.
-    setQuery('');
-    appendUserMessage(chip.display);
-  }
-
-  function appendUserMessage(text) {
+  function appendMessage(role, text) {
     if (!text) return;
-    setMessages((prev) => [
-      ...prev,
-      { id: nextMsgId(), role: 'user', text },
-    ]);
+    setMessages((prev) => [...prev, { id: nextMsgId(), role, text }]);
+  }
+
+  // One conversational turn. Sends the user's message + what we've collected
+  // so far; the backend returns the assistant reply, the updated fields, and
+  // (only when all three are known) the matching listings.
+  async function runIntake(userText, baseCollected) {
+    const text = (userText || '').trim();
+    if (!text) return;
+    appendMessage('user', text);
+    setLoading(true);
+    try {
+      const data = await api.post('/chat/search-intake', {
+        message: text,
+        collected: baseCollected ?? collected,
+      });
+      setCollected(data?.collected || EMPTY_COLLECTED);
+      appendMessage('assistant', data?.assistant || 'Okay.');
+      if (data?.complete) {
+        setComplete(true);
+        setListings(Array.isArray(data.listings) ? data.listings : []);
+      }
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error('[hone] intake failed:', err);
+      appendMessage(
+        'assistant',
+        "Sorry — I'm having trouble reaching the housing service right now. " +
+          'Make sure the backend is running on port 5050, then try again.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // Hero -> explore. Switch the layout first, then kick off the first turn
+  // from a known-empty slate so the closure doesn't race the state update.
+  function handleHeroSubmit(text) {
+    setMode('explore');
+    runIntake(text, EMPTY_COLLECTED);
   }
 
   function resetToHero() {
-    setFilters({});
-    setQuery('');
     setMessages([]);
+    setCollected(EMPTY_COLLECTED);
+    setComplete(false);
     setListings([]);
-    setUsingSample(false);
     setMode('hero');
   }
 
   if (mode === 'hero') {
     return (
       <div className="flex-1 flex flex-col">
-        <HeroSearch onSubmit={handleHeroSubmit} onChipClick={handleHeroChip} />
+        <HeroSearch
+          onSubmit={handleHeroSubmit}
+          onChipClick={(text) => handleHeroSubmit(text)}
+        />
         <HeroFooterStrip />
       </div>
     );
@@ -140,13 +107,14 @@ export default function HomePage() {
     <div className="flex flex-col flex-1 min-h-0 h-[calc(100dvh-64px)]">
       <ChatResultsLayout
         messages={messages}
+        collected={collected}
+        complete={complete}
         listings={listings}
         loading={loading}
-        usingSample={usingSample}
         hoverId={hoverId}
         setHoverId={setHoverId}
-        onSubmit={handleChatSubmit}
-        onChipClick={handleChatChip}
+        onSubmit={(text) => runIntake(text)}
+        onChipClick={(text) => runIntake(text)}
         onReset={resetToHero}
       />
     </div>

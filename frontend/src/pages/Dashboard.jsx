@@ -119,7 +119,7 @@ export default function DashboardPage() {
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {saved.map((l) => (
               <Link key={l._id} to={`/listings/${l._id}`} className="card overflow-hidden hover:shadow-md">
-                <ListingImage src={l.photos?.[0]} alt={l.name} className="w-full h-32 object-cover" />
+                <ListingImage src={l.photos?.[0]} seed={l._id} alt={l.name} className="w-full h-32 object-cover" />
                 <div className="p-3">
                   <div className="font-medium">{l.name}</div>
                   <div className="text-xs text-ink-500">{l.address}</div>
