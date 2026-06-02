@@ -1,0 +1,8 @@
+{
+  "name": "multi-agent-housing-search",
+  "private": true,
+  "scripts": {
+    "dev:setup": "python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt && cd frontend && npm install",
+    "dev:all": "lsof -ti :5050 | xargs kill -9 2>/dev/null || true; lsof -ti :5173 | xargs kill -9 2>/dev/null || true; lsof -ti :5174 | xargs kill -9 2>/dev/null || true; (cd backend && (test -f ../.venv/bin/activate && . ../.venv/bin/activate || true) && python3 -m uvicorn main:app --reload --port 5050) & (cd frontend && npm run dev) && wait"
+  }
+}

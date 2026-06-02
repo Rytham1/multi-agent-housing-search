@@ -25,15 +25,16 @@ import ReportProblemPage from './pages/ReportProblem.jsx';
 
 export default function App() {
   const location = useLocation();
+  const isHome = location.pathname === '/';
   // Homepage owns its own full-height layout (map + list). Hiding the
   // global footer there avoids fighting it for screen real estate; every
   // other route gets the footer.
-  const hideFooter = location.pathname === '/';
+  const hideFooter = isHome;
 
   return (
-    <div className="min-h-full flex flex-col">
+    <div className={`${isHome ? 'h-dvh overflow-hidden' : 'min-h-full'} flex flex-col`}>
       <Navbar />
-      <main className="flex-1 flex flex-col">
+      <main className={`flex-1 flex flex-col ${isHome ? 'min-h-0 overflow-hidden' : ''}`}>
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/listings/:id" element={<ListingDetailPage />} />

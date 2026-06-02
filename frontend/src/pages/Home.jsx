@@ -129,7 +129,7 @@ export default function HomePage() {
   }
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 h-[calc(100dvh-64px)]">
+    <div className="flex flex-col flex-1 min-h-0 h-full overflow-hidden">
       <ChatResultsLayout
         messages={messages}
         collected={collected}
