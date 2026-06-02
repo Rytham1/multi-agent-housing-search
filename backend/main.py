@@ -1,4 +1,4 @@
-"""Listing API for the frontend. Agent demo is orchestrator.py (CLI).
+"""Listing + agent chat API for the frontend.
 
 Run:  cd backend && uvicorn main:app --reload --port 5050
 """
@@ -8,8 +8,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 import adapter
+from chat_service import get_current_chat, handle_intake_message, run_property_search, start_new_chat
 
-app = FastAPI(title="Davis Housing Search API", version="0.1.0")
+app = FastAPI(title="Davis Housing Search API", version="0.2.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -38,16 +39,49 @@ def list_listings(request: Request):
 
 @app.post("/api/chat/search-intake")
 async def search_intake(request: Request):
-    """Simple regex intake (no Ollama). Agent chat: run orchestrator.py instead."""
+    """One intake turn on the single active chat.
+
+    Body:
+      message   — user text (required)
+      new_chat  — if true, wipe the previous thread first (use for "New chat")
+    """
     try:
         body = await request.json()
     except Exception:
         body = {}
-    message = body.get("message", "") if isinstance(body, dict) else ""
-    collected = body.get("collected") if isinstance(body, dict) else None
-    if not isinstance(collected, dict):
-        collected = {}
-    return adapter.intake_step(message, collected)
+    if not isinstance(body, dict):
+        body = {}
+    message = (body.get("message") or "").strip()
+    if not message:
+        return JSONResponse(status_code=400, content={"error": "message is required"})
+    new_chat = bool(body.get("new_chat"))
+    return await handle_intake_message(message, new_chat=new_chat)
+
+
+@app.post("/api/chat/new")
+async def new_chat():
+    """Start over — removes the previous conversation and intake fields."""
+    await start_new_chat()
+    return {"ok": True}
+
+
+@app.get("/api/chat/session")
+async def get_chat_session():
+    """Current chat only (one thread for the whole MVP)."""
+    return await get_current_chat()
+
+
+@app.post("/api/chat/property-search")
+async def property_search(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    question = (body.get("question") or body.get("message") or "").strip() if isinstance(body, dict) else ""
+    if not question:
+        return JSONResponse(status_code=400, content={"error": "question is required"})
+    answer = await run_property_search(question)
+    return {"assistant": answer}
 
 
 @app.get("/api/listings/{listing_id}")
