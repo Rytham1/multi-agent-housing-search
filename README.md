@@ -15,7 +15,24 @@ proxies `/api` to the backend on **port 5050** (see `frontend/vite.config.js`).
 
 ## Running locally
 
-You need **two terminals**: one for the backend, one for the frontend.
+You can run both services in one command, or use two terminals.
+
+### One-command local dev (backend + frontend)
+
+```bash
+# from repo root
+npm run dev:all
+```
+
+This starts backend (`5050`) and frontend (`5173`) together.
+
+If this is your first run (no `.venv` yet), run setup once:
+
+```bash
+npm run dev:setup
+```
+
+### Two-terminal local dev
 
 ### Terminal 1 — backend (port 5050)
 
