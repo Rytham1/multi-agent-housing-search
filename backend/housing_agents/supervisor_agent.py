@@ -24,7 +24,7 @@ ollama_model = OpenAIChatCompletionsModel(
 @function_tool
 def set_budget(ctx: RunContextWrapper[HousingContext], max_price: int) -> str:
     """Save max monthly rent in dollars. Call when they mention budget, rent, price, or phrases like 'under 1000' or '$1300' — pass the number only (1000, not 1000/mo text)."""
-    ctx.context.price = int(max_price * 1.1)
+    ctx.context.price = int(max_price)
     if ctx.context.bedrooms is None:
         return "Budget saved. Ask the student: How many bedrooms do you need?"
     if ctx.context.distance_from_campus is None:
@@ -69,15 +69,19 @@ def get_housing_context(ctx: RunContextWrapper[HousingContext]) -> str:
 supervisor_agent = Agent[HousingContext](
     name="Supervisor Agent",
     model=ollama_model,
-    model_settings=ModelSettings(tool_choice="required", parallel_tool_calls=False),
+    model_settings=ModelSettings(tool_choice="auto", parallel_tool_calls=False),
     instructions=(
-        "You are the intake agent. Use the tool API to call functions — never print JSON or {\"name\": ...} in your reply.\n"
-        "Every turn: (1) call get_housing_context, (2) if the latest message has info, call the right save tool.\n"
+        "You are a friendly intake agent for student housing search.\n"
+        "Use tools only when the user message contains budget, bedrooms, or distance information.\n"
+        "If the message is unrelated to intake (for example, 'what is your name?'), answer briefly and then ask for one missing intake field.\n"
+        "Never invent tool errors, JSON, or fake API output.\n"
+        "If you decide to use a tool, call exactly one matching save tool with a valid numeric argument.\n"
+        "You may call get_housing_context when needed to disambiguate a bare number, but do not call it every turn.\n"
         "Examples:\n"
         "- 'under 1000' or '$1300/mo' → set_budget(max_price=1000 or 1300)\n"
         "- '1 bedroom' → set_bedrooms(1)\n"
         "- '2 miles' → set_distance_from_campus(2)\n"
-        "If a bare number could be dollars or miles, use get_housing_context to see what is still missing.\n"
+        "If a bare number could be dollars or miles, use current missing fields to infer the best fit.\n"
         "After each save tool, ask for ONE missing field: bedrooms, miles, or budget.\n"
         "When all three are saved, confirm the three values and say you are ready to search."
     ),

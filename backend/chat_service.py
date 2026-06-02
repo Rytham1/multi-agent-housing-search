@@ -23,11 +23,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
-
-# Ollama + agents library setup
-os.environ.setdefault("OPENAI_AGENTS_DISABLE_TRACING", "true")
-os.environ.setdefault("OPENAI_API_KEY", "ollama")
 
 from agents import Runner, RunConfig
 from agents.memory import SQLiteSession
@@ -114,8 +111,10 @@ def get_active_chat() -> tuple[HousingContext, SQLiteSession]:
 async def start_new_chat() -> None:
     global search_criteria, _chat_db
 
-    if _chat_db:
-        await _chat_db.clear_session()
+    # Always clear the "current" session rows from SQLite, even after
+    # backend restarts where _chat_db may be None but old rows still exist.
+    session = _chat_db_session()
+    await session.clear_session()
     _chat_db = None
     search_criteria = HousingContext()
 
@@ -186,10 +185,11 @@ async def run_filter_turn(_context: HousingContext, _session: SQLiteSession) -> 
 # ---------------------------------------------------------------------------
 
 
-async def run_property_search(question: str) -> str:
+async def run_property_search(question: str, session: SQLiteSession | None = None) -> str:
     result = await Runner.run(
         search_agent,
         question,
+        session=session,
         run_config=RunConfig(tracing_disabled=True),
     )
     return result.final_output or ""
@@ -221,6 +221,139 @@ async def _conversation_for_frontend() -> list[dict]:
         if text:
             messages.append({"role": item["role"], "text": text})
     return messages
+
+
+def _missing_fields(ctx: HousingContext) -> list[str]:
+    missing = []
+    if ctx.price is None:
+        missing.append("budget")
+    if ctx.bedrooms is None:
+        missing.append("bedrooms")
+    if ctx.distance_from_campus is None:
+        missing.append("distance")
+    return missing
+
+
+def _next_question(ctx: HousingContext) -> str:
+    missing = _missing_fields(ctx)
+    if not missing:
+        return "Great — I have budget, bedrooms, and distance. I am searching now."
+    nxt = missing[0]
+    if nxt == "budget":
+        return "What is your max monthly budget in dollars?"
+    if nxt == "bedrooms":
+        return "How many bedrooms do you need? (Use 0 for studio.)"
+    return "How far from campus do you want to live (in miles)?"
+
+
+def _clean_intake_reply(user_message: str, raw_assistant: str) -> str:
+    """
+    Keep intake replies stable and beginner-friendly even if the LLM wording
+    gets messy or hallucinates tool-debug text.
+    """
+    text = (user_message or "").lower()
+    if "name" in text and not any(ch.isdigit() for ch in text):
+        return f"I'm Hone, your housing assistant. {_next_question(search_criteria)}"
+    if is_ready(search_criteria):
+        return (
+            f"Perfect. I saved your filters: budget ${search_criteria.price}, "
+            f"{search_criteria.bedrooms} bedroom(s), within {search_criteria.distance_from_campus} miles."
+        )
+    # For incomplete intake, always ask one clear missing field.
+    return _next_question(search_criteria)
+
+
+def _apply_regex_intake(message: str) -> None:
+    """
+    Deterministic helper (high confidence only).
+    - Fills missing fields when phrasing is obvious.
+    - Does not overwrite existing fields unless the user clearly indicates
+      they are changing/updating that field.
+    """
+    text = (message or "").lower()
+    normalized = re.sub(r"\b(\d+)\s*bands?\b", lambda m: str(int(m.group(1)) * 1000), text)
+
+    budget_signal = bool(
+        re.search(
+            r"\$|\bbudget\b|\brent\b|\bmonth\b|\bunder\b|\bover\b|\bmax\b|\bminimum\b|\bless\b|\bbands?\b",
+            normalized,
+        )
+    )
+    bedroom_signal = bool(re.search(r"\bstudio\b|\bbed(room)?s?\b|\bbdrm\b|\bbr\b", normalized))
+    distance_signal = bool(re.search(r"\bmile(s)?\b|\bmi\b|\bcampus\b|\bfar\b|\bwithin\b", normalized))
+
+    def wants_update(field: str) -> bool:
+        if not re.search(r"\b(change|update|instead|actually|set|make)\b", normalized):
+            return False
+        if field == "budget":
+            return budget_signal
+        if field == "bedrooms":
+            return bedroom_signal
+        return distance_signal
+
+    collected = to_frontend_collected(search_criteria)
+    parsed = intake_step(normalized, collected).get("collected", {})
+
+    budget = parsed.get("budget")
+    if budget is not None and budget_signal:
+        if search_criteria.price is None or wants_update("budget"):
+            search_criteria.price = budget
+
+    bedrooms = parsed.get("bedrooms")
+    if bedrooms is not None and bedroom_signal:
+        if search_criteria.bedrooms is None or wants_update("bedrooms"):
+            search_criteria.bedrooms = bedrooms
+
+    distance = parsed.get("distance")
+    if distance is not None and distance_signal:
+        if search_criteria.distance_from_campus is None or wants_update("distance"):
+            search_criteria.distance_from_campus = distance
+
+
+def _field_signals(message: str) -> tuple[bool, bool, bool]:
+    text = (message or "").lower()
+    normalized = re.sub(r"\b(\d+)\s*bands?\b", lambda m: str(int(m.group(1)) * 1000), text)
+    budget = bool(
+        re.search(
+            r"\$|\bbudget\b|\brent\b|\bmonth\b|\bunder\b|\bover\b|\bmax\b|\bminimum\b|\bless\b|\bbands?\b",
+            normalized,
+        )
+    )
+    bedrooms = bool(re.search(r"\bstudio\b|\bbed(room)?s?\b|\bbdrm\b|\bbr\b", normalized))
+    distance = bool(re.search(r"\bmile(s)?\b|\bmi\b|\bcampus\b|\bfar\b|\bwithin\b", normalized))
+    return budget, bedrooms, distance
+
+
+def _looks_like_property_detail_question(message: str) -> bool:
+    """
+    Heuristic: if intake is complete and the user asks about listing details,
+    route to Search Agent (web lookup) instead of re-running filter.
+    """
+    text = (message or "").lower()
+    if not text.strip():
+        return False
+
+    detail_terms = (
+        "pet",
+        "pets",
+        "parking",
+        "pool",
+        "utility",
+        "utilities",
+        "wifi",
+        "internet",
+        "lease",
+        "deposit",
+        "furnished",
+        "laundry",
+        "washer",
+        "dryer",
+        "address",
+        "does ",
+        "is there",
+        "can i",
+    )
+    return "?" in text or any(term in text for term in detail_terms)
 
 
 def _response(
@@ -282,16 +415,57 @@ async def handle_intake_message(message: str, *, new_chat: bool = False) -> dict
     # --- Try the real agents (need Ollama running) ---
     try:
         if not had_all_three_before:
-            assistant = await ask_supervisor(message)
+            # First do deterministic parsing for bundled inputs.
+            _apply_regex_intake(message)
+            before_price = search_criteria.price
+            before_bedrooms = search_criteria.bedrooms
+            before_distance = search_criteria.distance_from_campus
+            raw_assistant = await ask_supervisor(message)
+            # Guardrail: if LLM mis-parsed slang/numbers, re-apply high-confidence hints.
+            _apply_regex_intake(message)
+            budget_signal, bedroom_signal, distance_signal = _field_signals(message)
+            if not budget_signal:
+                search_criteria.price = before_price
+            if not bedroom_signal:
+                search_criteria.bedrooms = before_bedrooms
+            if not distance_signal:
+                search_criteria.distance_from_campus = before_distance
+            assistant = _clean_intake_reply(message, raw_assistant)
             listings = []
         else:
-            assistant, listings = await find_matching_listings()
+            if _looks_like_property_detail_question(message):
+                # After filters are set, use Search Agent for detail questions.
+                assistant = await run_property_search(message, session=_chat_db_session())
+                listings = list(search_criteria.matched_listings)
+                if not listings:
+                    listings = search_listings(
+                        search_criteria.price,
+                        search_criteria.bedrooms,
+                        search_criteria.distance_from_campus,
+                    )
+                    search_criteria.matched_listings = listings
+            else:
+                # User may still be refining filters after intake completion.
+                before_price = search_criteria.price
+                before_bedrooms = search_criteria.bedrooms
+                before_distance = search_criteria.distance_from_campus
+                raw_assistant = await ask_supervisor(message)
+                _apply_regex_intake(message)
+                budget_signal, bedroom_signal, distance_signal = _field_signals(message)
+                if not budget_signal:
+                    search_criteria.price = before_price
+                if not bedroom_signal:
+                    search_criteria.bedrooms = before_bedrooms
+                if not distance_signal:
+                    search_criteria.distance_from_campus = before_distance
+                assistant = _clean_intake_reply(message, raw_assistant)
+                _, listings = await find_matching_listings()
 
         # Just finished collecting all 3 this turn? Run filter now.
         if is_ready(search_criteria) and not had_all_three_before:
             filter_text, listings = await find_matching_listings()
-            if not assistant.strip():
-                assistant = filter_text
+            # Keep the message predictable for MVP.
+            assistant = _clean_intake_reply(message, filter_text or assistant)
 
         if not assistant.strip() and listings:
             assistant = f"I found {len(listings)} listings matching your search."
