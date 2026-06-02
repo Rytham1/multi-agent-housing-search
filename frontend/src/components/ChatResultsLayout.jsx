@@ -19,9 +19,9 @@ export default function ChatResultsLayout({
   onReset,
 }) {
   return (
-    <div className="flex-1 flex flex-col lg:flex-row min-h-0 bg-cream-50/30">
+    <div className="flex-1 flex flex-col lg:flex-row min-h-0 h-full overflow-hidden bg-cream-50/30">
       {/* Chat panel — fixed-ish width on desktop, full-width on mobile */}
-      <div className="lg:w-[460px] xl:w-[520px] lg:min-h-0 lg:h-full max-h-[55vh] lg:max-h-none border-b lg:border-b-0 border-ink-100">
+      <div className="lg:w-[460px] xl:w-[520px] lg:min-h-0 lg:h-full max-h-[55vh] lg:max-h-none overflow-hidden border-b lg:border-b-0 border-ink-100">
         <ChatPanel
           messages={messages}
           loading={loading}
@@ -32,7 +32,7 @@ export default function ChatResultsLayout({
       </div>
 
       {/* Results panel — fills remaining width */}
-      <div className="flex-1 min-h-0 lg:h-full">
+      <div className="flex-1 min-h-0 lg:h-full overflow-hidden">
         <ResultsPanel
           listings={listings}
           loading={loading}
