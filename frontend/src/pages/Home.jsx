@@ -31,6 +31,13 @@ export default function HomePage() {
   const msgIdRef = useRef(0);
   const nextMsgId = () => `m-${++msgIdRef.current}`;
 
+  function hydrateMessages(rawMessages) {
+    if (!Array.isArray(rawMessages)) return null;
+    return rawMessages
+      .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && m.text)
+      .map((m) => ({ id: nextMsgId(), role: m.role, text: m.text }));
+  }
+
   // The Hone logo dispatches this event when it's clicked while already on the
   // homepage (a same-URL <Link> doesn't remount us), so we reset to the hero.
   useEffect(() => {
@@ -47,7 +54,7 @@ export default function HomePage() {
   // One conversational turn. Sends the user's message + what we've collected
   // so far; the backend returns the assistant reply, the updated fields, and
   // (only when all three are known) the matching listings.
-  async function runIntake(userText, baseCollected) {
+  async function runIntake(userText, baseCollected, { newChat = false } = {}) {
     const text = (userText || '').trim();
     if (!text) return;
     appendMessage('user', text);
@@ -56,12 +63,24 @@ export default function HomePage() {
       const data = await api.post('/chat/search-intake', {
         message: text,
         collected: baseCollected ?? collected,
+        new_chat: newChat,
       });
+
+      const syncedMessages = hydrateMessages(data?.messages);
+      if (syncedMessages) {
+        setMessages(syncedMessages);
+      }
+
       setCollected(data?.collected || EMPTY_COLLECTED);
-      appendMessage('assistant', data?.assistant || 'Okay.');
+      if (!syncedMessages) {
+        appendMessage('assistant', data?.assistant || 'Okay.');
+      }
       if (data?.complete) {
         setComplete(true);
         setListings(Array.isArray(data.listings) ? data.listings : []);
+      } else {
+        setComplete(false);
+        setListings([]);
       }
     } catch (err) {
       // eslint-disable-next-line no-console
@@ -80,10 +99,16 @@ export default function HomePage() {
   // from a known-empty slate so the closure doesn't race the state update.
   function handleHeroSubmit(text) {
     setMode('explore');
-    runIntake(text, EMPTY_COLLECTED);
+    runIntake(text, EMPTY_COLLECTED, { newChat: true });
   }
 
-  function resetToHero() {
+  async function resetToHero() {
+    try {
+      await api.post('/chat/new', {});
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.warn('[hone] failed to reset backend chat state:', err);
+    }
     setMessages([]);
     setCollected(EMPTY_COLLECTED);
     setComplete(false);

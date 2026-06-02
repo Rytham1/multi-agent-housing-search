@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import PromptChips, { PROMPT_CHIPS } from './PromptChips.jsx';
+import { PROMPT_CHIPS } from './PromptChips.jsx';
 
 // Left-side conversation panel for the guided-intake view. Renders the real
 // transcript (user turns + the assistant's questions/answers from the
@@ -99,16 +99,6 @@ export default function ChatPanel({
 
         {loading && <TypingBubble />}
 
-        {/* Example prompts inside the chat — handy for one-tap answers while
-            the assistant is still collecting details. */}
-        {messages.length <= 1 && (
-          <div className="pt-2">
-            <div className="text-[11px] uppercase tracking-wider text-ink-300 mb-2">
-              Try one of these
-            </div>
-            <PromptChips compact onPick={(text) => onChipClick(text)} />
-          </div>
-        )}
       </div>
 
       {/* Composer */}

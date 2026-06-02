@@ -61,6 +61,9 @@ The backend currently exposes the routes the frontend search flow needs:
 | `GET /api/health`          | `{ "status": "ok" }`                                 |
 | `GET /api/listings`        | `{ "listings": [...], "total": N }` (see filters)    |
 | `GET /api/listings/{id}`   | `{ "listing": {...} }`, or `404 { "error": ... }`    |
+| `POST /api/chat/search-intake` | One chat turn; see `backend/docs/AGENT_FLOW.md` |
+| `POST /api/chat/new`           | Wipe chat and start over (MVP: one thread only) |
+| `GET /api/chat/session`        | Current chat: `messages`, `collected`, `complete` |
 
 ### `GET /api/listings` query params
 
@@ -91,10 +94,16 @@ left untouched; the listing filter mirrors the concept in
 
 ---
 
-## AI agents (optional layer)
+## AI agents + chat API
 
-The conversational agents in `backend/agents/` run independently of the web
-server today and need extra setup:
+The multi-agent intake flow is documented in **`backend/docs/AGENT_FLOW.md`**
+(beginner-friendly diagram, API contract, and file map).
+
+The FastAPI server exposes **`POST /api/chat/search-intake`**, which runs the
+supervisor agent (Ollama) and returns `complete: true` when budget, bedrooms,
+and distance are collected — then the filter agent fills `listings`.
+
+Agents need extra setup:
 
 - **Ollama** running locally with the `llama3.1` model
   (`supervisor_agent.py`, `search_agent*.py` point at `http://localhost:11434`).
