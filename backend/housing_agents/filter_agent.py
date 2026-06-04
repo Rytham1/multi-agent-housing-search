@@ -6,6 +6,7 @@ from agents.run_context import RunContextWrapper
 
 from housing_context import HousingContext
 from listings import search_listings
+from ollama_config import OLLAMA_MODEL
 
 
 ollama_client = AsyncOpenAI(
@@ -14,7 +15,7 @@ ollama_client = AsyncOpenAI(
 )
 
 ollama_model = OpenAIChatCompletionsModel(
-    model="llama3.1",
+    model=OLLAMA_MODEL,
     openai_client=ollama_client,
 )
 

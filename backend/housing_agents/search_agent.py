@@ -5,6 +5,8 @@ from openai import AsyncOpenAI
 from tavily import TavilyClient
 from agents import Agent, function_tool, OpenAIChatCompletionsModel
 
+from ollama_config import OLLAMA_MODEL
+
 load_dotenv()
 
 tavily_client = TavilyClient(api_key=os.getenv("TAVILY_API_KEY"))
@@ -18,7 +20,7 @@ ollama_client = AsyncOpenAI(
 )
 
 ollama_model = OpenAIChatCompletionsModel(
-    model="llama3.1",
+    model=OLLAMA_MODEL,
     openai_client=ollama_client,
 )
 

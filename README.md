@@ -122,7 +122,7 @@ and distance are collected — then the filter agent fills `listings`.
 
 Agents need extra setup:
 
-- **Ollama** running locally with the `llama3.1` model
+- **Ollama** running locally with a model (default `llama3.1`; set `OLLAMA_MODEL` to use another)
   (`supervisor_agent.py`, `search_agent*.py` point at `http://localhost:11434`).
 - A **`TAVILY_API_KEY`** for `search_agentv2.py` (web enrichment).
 - A **`GROQ_API_KEY`** for `groq_client.py`.
@@ -131,6 +131,7 @@ Put any keys in a local `.env` file (never commit it):
 
 ```
 # .env (repo root) — DO NOT COMMIT
+OLLAMA_MODEL=llama3.1
 TAVILY_API_KEY=...
 GROQ_API_KEY=...
 ```

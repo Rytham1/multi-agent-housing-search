@@ -7,6 +7,7 @@ import asyncio
 import os
 
 from housing_context import is_ready
+from ollama_config import OLLAMA_MODEL
 from chat_service import (
     get_active_chat,
     run_supervisor_turn,
@@ -25,7 +26,7 @@ async def main():
     context, session = get_active_chat()
 
     print("Davis housing search — budget, bedrooms, max miles from campus.")
-    print("Need Ollama: ollama serve  &&  ollama pull llama3.1\n")
+    print(f"Need Ollama: ollama serve  &&  ollama pull {OLLAMA_MODEL}\n")
 
     while not is_ready(context):
         message = input("You: ")

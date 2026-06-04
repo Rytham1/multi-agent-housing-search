@@ -1,10 +1,14 @@
+import os
+
 import ollama
-import sys
+from dotenv import load_dotenv
+
+load_dotenv()
 
 print("Python process started...")
 
 def run_test():
-    model_name = 'llama3.1'
+    model_name = os.getenv("OLLAMA_MODEL", "llama3.1")
     
     print(f"Connecting to Ollama to find: {model_name}")
     
