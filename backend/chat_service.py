@@ -6,9 +6,9 @@ READ THIS FIRST
 There is only ONE chat. If the user clicks "New chat", we delete everything
 and start over.
 
-Each message goes through route_intent():
+Each message goes through the router agent, then:
 
-  search        → Search agent (property questions, any time)
+  search        → Search agent (web / building questions)
   intake        → Intake agent (budget / bedrooms / miles)
   intake_filter → Intake then Filter when criteria are already complete
 
@@ -30,6 +30,7 @@ from agents.memory import SQLiteSession
 from adapter import intake_step
 from housing_context import HousingContext, is_ready, to_frontend_collected
 from housing_agents.filter_agent import filter_agent
+from housing_agents.router_agent import router_agent, RoutingContext
 from housing_agents.search_agent import search_agent
 from housing_agents.supervisor_agent import supervisor_agent
 from listings import search_listings
@@ -276,6 +277,9 @@ def _clean_assistant_text(text: str) -> str:
         "This is in Davis, CA. Call tavily_search now.",
         "Give a short direct answer from the search results.",
         "Call tavily_search now.",
+        "no function call",
+        "function call is not",
+        "not needed for this prompt",
     )
     for part in leaks:
         out = out.replace(part, "")
@@ -286,22 +290,6 @@ def _clean_assistant_text(text: str) -> str:
             break
         out = (out[:start] + out[end + 1 :]).strip()
     return re.sub(r"\n{3,}", "\n\n", out).strip()
-
-
-def _is_davis_confirmation(message: str) -> bool:
-    text = (message or "").lower().strip()
-    if text in ("yes", "yeah", "yep"):
-        return True
-    if text.startswith("yes "):
-        return True
-    budget, bedrooms, distance = _field_signals(message)
-    if budget or bedrooms or distance:
-        return False
-    if "looking for" in text or "find me" in text or "need a place" in text:
-        return False
-    if len(text) < 55 and "in davis" in text:
-        return True
-    return False
 
 
 async def run_property_search(question: str, session: SQLiteSession | None = None) -> str:
@@ -363,8 +351,30 @@ def _intake_reply_looks_bad(text: str) -> bool:
     if not text or len(text.strip()) < 8:
         return True
     lower = text.lower()
-    bad_bits = ('{"', "set_budget", "set_bedrooms", "set_distance", "tool_call", "tavily")
+    bad_bits = (
+        '{"',
+        "set_budget",
+        "set_bedrooms",
+        "set_distance",
+        "tool_call",
+        "tavily",
+        "no function call",
+        "function call is not",
+        "function call needed",
+        "cannot proceed",
+        "i cannot proceed",
+        "not needed for this prompt",
+        "please provide more details about your housing needs",
+    )
     return any(b in lower for b in bad_bits)
+
+
+def _intake_starter_reply() -> str:
+    return (
+        "I can help you find a place in Davis. Tell me your max monthly budget, "
+        "how many bedrooms you want (0 for studio), and how far from campus "
+        "you are willing to live in miles."
+    )
 
 
 def _clean_intake_reply(user_message: str, raw_assistant: str) -> str:
@@ -384,6 +394,9 @@ def _clean_intake_reply(user_message: str, raw_assistant: str) -> str:
 
     if reply and not _intake_reply_looks_bad(reply):
         return reply
+
+    if _wants_to_find_place(user_message):
+        return _intake_starter_reply()
 
     return _next_question(search_criteria)
 
@@ -449,13 +462,6 @@ def _field_signals(message: str) -> tuple[bool, bool, bool]:
     return budget, bedrooms, distance
 
 
-def _looks_like_property_cost_question(message: str) -> bool:
-    text = (message or "").lower()
-    if not any(w in text for w in ("cost", "price", "how much", "rent", "leasing")):
-        return False
-    return _is_clearly_davis(message) or "identity" in text or "identit" in text
-
-
 def _is_off_topic(message: str) -> bool:
     text = (message or "").lower()
     off_terms = (
@@ -494,91 +500,41 @@ def _off_topic_reply() -> str:
     )
 
 
-def _looks_like_intake_criteria(message: str) -> bool:
-    if _looks_like_property_cost_question(message):
-        return False
-    budget, bedrooms, distance = _field_signals(message)
-    if budget or bedrooms or distance:
-        return True
-    text = (message or "").lower()
-    phrases = (
-        "find me",
-        "looking for",
-        "need a place",
-        "show me listings",
-        "search for",
-        "find a place",
-        "place to live",
-        "find housing",
-        "need housing",
-        "student housing",
-    )
-    return any(p in text for p in phrases)
-
-
-def _looks_like_property_question(message: str) -> bool:
-    text = (message or "").lower()
-    if not text.strip():
-        return False
-    detail_terms = (
-        "pet",
-        "pets",
-        "parking",
-        "pool",
-        "utility",
-        "utilities",
-        "wifi",
-        "internet",
-        "lease",
-        "deposit",
-        "furnished",
-        "laundry",
-        "washer",
-        "dryer",
-        "address",
-        "building",
-        "complex",
-        "property",
-        "identity",
-        "identit",
-        "cost",
-        "price",
-        "how much",
-        "tell me about",
-        "what about",
-        "does ",
-        "is there",
-        "can i",
-        "street",
-        " avenue",
-        " st ",
-    )
-    if "house" in text or "houses" in text or "rental" in text or "rentals" in text:
-        return True
-    return any(term in text for term in detail_terms)
-
-
-def route_intent(message: str, ctx: HousingContext) -> str:
+def _route_intent_fallback(message: str, ctx: HousingContext) -> str:
     if _is_off_topic(message):
         return "off_topic"
-
-    intake = _looks_like_intake_criteria(message)
-    if intake:
-        if is_ready(ctx):
-            return "intake_filter"
-        return "intake"
-
-    if _is_davis_confirmation(message):
-        return "search"
-    if _looks_like_property_cost_question(message):
-        return "search"
-    if _looks_like_property_question(message):
-        return "search"
-
-    if is_ready(ctx):
+    budget, bedrooms, distance = _field_signals(message)
+    if is_ready(ctx) and (budget or bedrooms or distance):
         return "intake_filter"
-
     return "intake"
+
+
+async def route_intent(message: str, ctx: HousingContext) -> str:
+    routing = RoutingContext()
+    ready = is_ready(ctx)
+    prompt = (
+        f"criteria_complete={'yes' if ready else 'no'}\n"
+        f"budget={ctx.price}\n"
+        f"bedrooms={ctx.bedrooms}\n"
+        f"miles_from_campus={ctx.distance_from_campus}\n\n"
+        f"User: {message}"
+    )
+    try:
+        await Runner.run(
+            router_agent,
+            prompt,
+            context=routing,
+            session=None,
+            run_config=RunConfig(tracing_disabled=True),
+        )
+        intent = routing.intent
+        if intent in ("intake", "intake_filter", "search", "off_topic"):
+            if intent == "intake" and ready:
+                return "intake_filter"
+            return intent
+    except Exception:
+        pass
+    return _route_intent_fallback(message, ctx)
 
 
 def _listings_for_response() -> list:
@@ -596,8 +552,29 @@ def _listings_for_response() -> list:
     return listings
 
 
+def _wants_to_find_place(message: str) -> bool:
+    text = (message or "").lower()
+    return any(
+        p in text
+        for p in ("find", "looking for", "help me", "need a", "search for", "house", "apartment", "place")
+    )
+
+
 async def run_intake_turn(message: str) -> str:
     _apply_regex_intake(message)
+    if is_ready(search_criteria):
+        _save_numbers_to_disk()
+        return _clean_intake_reply(message, "")
+
+    budget_signal, bedroom_signal, distance_signal = _field_signals(message)
+    if (
+        not budget_signal
+        and not bedroom_signal
+        and not distance_signal
+        and _wants_to_find_place(message)
+    ):
+        return _intake_starter_reply()
+
     before_price = search_criteria.price
     before_bedrooms = search_criteria.bedrooms
     before_distance = search_criteria.distance_from_campus
@@ -678,7 +655,7 @@ async def handle_intake_message(message: str, *, new_chat: bool = False) -> dict
     _ui_add("user", message)
 
     try:
-        intent = route_intent(message, search_criteria)
+        intent = await route_intent(message, search_criteria)
         listings = []
         assistant = ""
 
@@ -707,7 +684,7 @@ async def handle_intake_message(message: str, *, new_chat: bool = False) -> dict
         return await _finish_response(assistant, listings)
 
     except Exception as error:
-        intent = route_intent(message, search_criteria)
+        intent = await route_intent(message, search_criteria)
         warning = f"Ollama/agents unavailable ({error}). Used simple parsing instead."
 
         if intent == "off_topic":

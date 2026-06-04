@@ -30,7 +30,6 @@ def tavily_search(question: str) -> str:
     """Search the web for a property in Davis, CA only. Pass address and question."""
     query = question.strip()
     lower = query.lower()
- 
     if "davis" not in lower:
         query = f"{query} Davis, CA rental"
     else:
@@ -53,13 +52,13 @@ search_agent = Agent(
         "for one specific address."
     ),
     instructions=(
-        "You help with rentals in Davis, CA only.\n"
-        "If the user names another city, say in one sentence that you only cover Davis, CA.\n"
-        "If the message says Davis or names a Davis building, call tavily_search right away. "
-        "Do not ask if it is in Davis.\n"
-        "Only ask 'Is this in Davis, CA?' when the location is unknown.\n"
-        "Use tavily_search with the building or address and the user's question.\n"
-        "Keep answers short. Use search results only. Do not guess."
+        "You answer questions about Davis, CA student housing using tavily_search.\n"
+        "Good for: popular buildings, rents, pets, amenities, comparisons, one address.\n"
+        "If the user wants to FIND rentals matching budget and bedrooms, do NOT list Zillow, "
+        "Redfin, or other sites. Tell them to share max budget, bedroom count, and miles from "
+        "campus so the app can search listings.\n"
+        "If the user names another city, say you only cover Davis, CA.\n"
+        "Call tavily_search for Davis questions. Keep answers short. Use results only."
     ),
     tools=[tavily_search],
 )
