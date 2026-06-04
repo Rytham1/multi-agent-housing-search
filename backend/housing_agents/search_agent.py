@@ -27,8 +27,15 @@ ollama_model = OpenAIChatCompletionsModel(
 
 @function_tool
 def tavily_search(question: str) -> str:
-    """Search the web. Pass the full address and question."""
-    response = tavily_client.search(f"{question} Davis CA", max_results=5)
+    """Search the web for a property in Davis, CA only. Pass address and question."""
+    query = question.strip()
+    lower = query.lower()
+ 
+    if "davis" not in lower:
+        query = f"{query} Davis, CA rental"
+    else:
+        query = f"{query} Davis, CA rental housing"
+    response = tavily_client.search(query, max_results=5)
     results = response.get("results", [])
 
     lines = []
@@ -46,10 +53,13 @@ search_agent = Agent(
         "for one specific address."
     ),
     instructions=(
-        "You investigate one property on the web.\n"
-        "1. Call tavily_search with the full address and question.\n"
-        "2. Answer only using what the search returns.\n"
-        "3. If unclear, say so. Do not guess."
+        "You help with rentals in Davis, CA only.\n"
+        "If the user names another city, say in one sentence that you only cover Davis, CA.\n"
+        "If the message says Davis or names a Davis building, call tavily_search right away. "
+        "Do not ask if it is in Davis.\n"
+        "Only ask 'Is this in Davis, CA?' when the location is unknown.\n"
+        "Use tavily_search with the building or address and the user's question.\n"
+        "Keep answers short. Use search results only. Do not guess."
     ),
     tools=[tavily_search],
 )

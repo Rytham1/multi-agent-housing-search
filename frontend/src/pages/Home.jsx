@@ -72,7 +72,7 @@ export default function HomePage() {
       }
 
       setCollected(data?.collected || EMPTY_COLLECTED);
-      if (!syncedMessages) {
+      if (!syncedMessages?.length) {
         appendMessage('assistant', data?.assistant || 'Okay.');
       }
       if (data?.complete) {

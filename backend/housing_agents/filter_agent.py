@@ -40,16 +40,16 @@ def find_listings(ctx: RunContextWrapper[HousingContext]) -> str:
         return "No listings matched. Try a higher budget or more miles from campus."
 
     lines = []
-    for home in results[:5]:
+    for i, home in enumerate(results[:12], 1):
         address = home.get("address", "Unknown address")
         price = home.get("priceMin", "?")
         beds = home.get("bedroomsMin", "?")
         dist = home.get("distanceMiles", "?")
-        lines.append(f"- {address} | ${price}/mo | {beds} bed | {dist} mi from campus")
+        lines.append(f"{i}. {address} | ${price}/mo | {beds} bed | {dist} mi")
 
     more = ""
-    if len(results) > 5:
-        more = f"\n...plus {len(results) - 5} more."
+    if len(results) > 12:
+        more = f"\n({len(results) - 12} more in the database — student sees all {len(results)} in the UI.)"
 
     return f"Found {len(results)} listings:\n" + "\n".join(lines) + more
 
@@ -62,9 +62,13 @@ filter_agent = Agent[HousingContext](
         "Searches the local listing database."
     ),
     instructions=(
-        "You are the Filter Agent. You search the Davis rental database.\n"
-        "Call find_listings when price, bedrooms, and distance_from_campus are set.\n"
-        "Then summarize the results clearly for the student."
+        "You are a Davis student housing advisor.\n"
+        "1. Call find_listings once.\n"
+        "2. Pick your top 3 to 5 favorites from those results.\n"
+        "3. For each pick: address, rent, bedrooms, miles from campus, and one short reason.\n"
+        "4. Say how many listings matched total.\n"
+        "5. Tell the student every match is in the results panel on the right.\n"
+        "Only mention listings from the tool. Keep your reply short."
     ),
     tools=[find_listings],
 )
