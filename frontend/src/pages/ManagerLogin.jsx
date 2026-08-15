@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
+import AccountsNotice from '../components/AccountsNotice.jsx';
 
 const SHOW_DEMO =
   import.meta.env.DEV ||
@@ -50,6 +51,8 @@ export default function ManagerLoginPage() {
             ? 'For apartment managers and leasing offices.'
             : 'Your account will be reviewed before you can claim a listing.'}
         </p>
+
+        <AccountsNotice />
 
         <form onSubmit={submit} className="space-y-3">
           {mode === 'signup' && (

@@ -1,3 +1,5 @@
+"""Filter Agent — once budget/bedrooms/distance are all known, searches and summarizes matches."""
+
 import os
 
 from openai import AsyncOpenAI
@@ -57,10 +59,6 @@ def find_listings(ctx: RunContextWrapper[HousingContext]) -> str:
 filter_agent = Agent[HousingContext](
     name="Filter Agent",
     model=ollama_model,
-    handoff_description=(
-        "Use when budget, bedrooms, and max distance from campus are already saved. "
-        "Searches the local listing database."
-    ),
     instructions=(
         "You are a Davis student housing advisor.\n"
         "1. Call find_listings once.\n"

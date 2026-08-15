@@ -3,8 +3,11 @@ chat_service.py — connects the website to your AI agents.
 
 READ THIS FIRST
 ---------------
-There is only ONE chat. If the user clicks "New chat", we delete everything
-and start over.
+Each browser tab gets its own chat, identified by a session id the frontend
+generates and sends as the X-Session-Id header (see api/client.js). If the
+header is missing (curl, tests) everything falls back to one shared
+DEFAULT_SESSION_ID session. If the user clicks "New chat", we delete that
+session's history and start over — other sessions are untouched.
 
 Each message goes through the router agent, then:
 
@@ -12,16 +15,21 @@ Each message goes through the router agent, then:
   intake        → Intake agent (budget / bedrooms / miles)
   intake_filter → Intake then Filter when criteria are already complete
 
-We remember two things:
-  - The 3 search numbers  →  file: data/chat_context.json
-  - The conversation      →  file: data/agent_chat.db
+We remember two things per session:
+  - The 3 search numbers  →  file: data/chat_context.json (dict keyed by session id)
+  - The conversation      →  file: data/agent_chat.db (rows partitioned by session id)
+
+State lives in the `_sessions` dict below for as long as the server process
+runs; it's hydrated from disk the first time a given session id is seen, and
+kept in memory after that (this app runs as a single process, so there's no
+multi-worker sync concern).
 """
 
 from __future__ import annotations
 
 import json
-import os
 import re
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from agents import Runner, RunConfig
@@ -40,95 +48,112 @@ from listings import search_listings
 # ---------------------------------------------------------------------------
 
 _DATA_FOLDER = Path(__file__).parent / "data"
-_NUMBERS_FILE = _DATA_FOLDER / "chat_context.json"      # budget, beds, miles
-_CHAT_DB_FILE = _DATA_FOLDER / "agent_chat.db"         # message history
+_NUMBERS_FILE = _DATA_FOLDER / "chat_context.json"      # budget, beds, miles — per session id
+_CHAT_DB_FILE = _DATA_FOLDER / "agent_chat.db"         # message history — per session id
+
+DEFAULT_SESSION_ID = "default"   # used when the frontend sends no X-Session-Id header
+CLI_SESSION_ID = "cli"           # used by orchestrator.py's standalone demo
 
 # ---------------------------------------------------------------------------
-# The one active chat (lives in memory while the server runs)
+# Per-session chat state (lives in memory while the server runs)
 # ---------------------------------------------------------------------------
 
-search_criteria = HousingContext()   # budget, bedrooms, distance
-_chat_db: SQLiteSession | None = None
-_ui_messages: list[dict] = []
+
+@dataclass
+class _SessionState:
+    """One visitor's chat: their collected numbers, agent-memory DB handle, and UI transcript."""
+
+    search_criteria: HousingContext = field(default_factory=HousingContext)
+    chat_db: SQLiteSession | None = None
+    ui_messages: list[dict] = field(default_factory=list)
+
+
+_sessions: dict[str, _SessionState] = {}
 
 
 def _data_folder() -> None:
     _DATA_FOLDER.mkdir(parents=True, exist_ok=True)
 
 
-def _chat_db_session() -> SQLiteSession:
-    global _chat_db
-    if _chat_db is None:
+def _get_session(session_id: str) -> _SessionState:
+    """Return this session's state, creating it (and hydrating saved numbers) on first use."""
+    state = _sessions.get(session_id)
+    if state is None:
+        state = _SessionState()
+        data = _load_all_numbers().get(session_id)
+        if data:
+            state.search_criteria = HousingContext(
+                price=data.get("price"),
+                bedrooms=data.get("bedrooms"),
+                distance_from_campus=data.get("distance_from_campus"),
+            )
+        _sessions[session_id] = state
+    return state
+
+
+def _chat_db_session(session_id: str) -> SQLiteSession:
+    """Lazily open this session's slice of the shared SQLite conversation-memory DB."""
+    state = _get_session(session_id)
+    if state.chat_db is None:
         _data_folder()
-        _chat_db = SQLiteSession("current", db_path=_CHAT_DB_FILE)
-    return _chat_db
+        state.chat_db = SQLiteSession(session_id, db_path=_CHAT_DB_FILE)
+    return state.chat_db
 
 
-def _load_numbers_from_disk() -> None:
-    """Put saved budget/bedrooms/miles into search_criteria."""
-    global search_criteria
+def _load_all_numbers() -> dict:
+    """Read the whole {session_id: {price, bedrooms, distance_from_campus}} file."""
     if not _NUMBERS_FILE.exists():
-        search_criteria = HousingContext()
-        return
+        return {}
     try:
         with open(_NUMBERS_FILE) as f:
-            data = json.load(f)
-        search_criteria = HousingContext(
-            price=data.get("price"),
-            bedrooms=data.get("bedrooms"),
-            distance_from_campus=data.get("distance_from_campus"),
-        )
+            return json.load(f)
     except (json.JSONDecodeError, OSError):
-        search_criteria = HousingContext()
+        return {}
 
 
-def _save_numbers_to_disk() -> None:
+def _save_numbers_to_disk(session_id: str) -> None:
+    """Persist this session's collected numbers alongside every other session's."""
     _data_folder()
+    all_numbers = _load_all_numbers()
+    ctx = _get_session(session_id).search_criteria
+    all_numbers[session_id] = {
+        "price": ctx.price,
+        "bedrooms": ctx.bedrooms,
+        "distance_from_campus": ctx.distance_from_campus,
+    }
     with open(_NUMBERS_FILE, "w") as f:
-        json.dump(
-            {
-                "price": search_criteria.price,
-                "bedrooms": search_criteria.bedrooms,
-                "distance_from_campus": search_criteria.distance_from_campus,
-            },
-            f,
-            indent=2,
-        )
+        json.dump(all_numbers, f, indent=2)
 
 
-def get_active_chat() -> tuple[HousingContext, SQLiteSession]:
-    """Used by orchestrator.py — returns (search_criteria, conversation_db)."""
-    if search_criteria.price is None and search_criteria.bedrooms is None:
-        _load_numbers_from_disk()
-    return search_criteria, _chat_db_session()
+def get_active_chat(session_id: str = CLI_SESSION_ID) -> tuple[HousingContext, SQLiteSession]:
+    """Used by orchestrator.py — returns (search_criteria, conversation_db) for one session."""
+    state = _get_session(session_id)
+    return state.search_criteria, _chat_db_session(session_id)
 
 
 # ---------------------------------------------------------------------------
-# New chat = throw away the old one
+# New chat = throw away this session's old one
 # ---------------------------------------------------------------------------
 
 
-async def start_new_chat() -> None:
-    global search_criteria, _chat_db, _ui_messages
+async def start_new_chat(session_id: str = DEFAULT_SESSION_ID) -> None:
+    """Clear this session's conversation memory and collected numbers; other sessions are untouched."""
+    db = _chat_db_session(session_id)
+    await db.clear_session()
+    _sessions[session_id] = _SessionState()
 
-    session = _chat_db_session()
-    await session.clear_session()
-    _chat_db = None
-    search_criteria = HousingContext()
-    _ui_messages = []
-
-    if _NUMBERS_FILE.exists():
-        _NUMBERS_FILE.unlink()
+    all_numbers = _load_all_numbers()
+    if all_numbers.pop(session_id, None) is not None:
+        _data_folder()
+        with open(_NUMBERS_FILE, "w") as f:
+            json.dump(all_numbers, f, indent=2)
 
 
-def _ui_add(role: str, text: str) -> None:
+def _ui_add(ui_messages: list[dict], role: str, text: str) -> None:
+    """Append one transcript turn if there's actually text to show."""
     text = (text or "").strip()
     if text:
-        _ui_messages.append({"role": role, "text": text})
-
-
-def _ui_messages_list() -> list[dict]:
-    return list(_ui_messages)
+        ui_messages.append({"role": role, "text": text})
 
 
 # ---------------------------------------------------------------------------
@@ -136,17 +161,18 @@ def _ui_messages_list() -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-async def ask_supervisor(user_message: str) -> str:
-    """Run the supervisor agent once. Updates search_criteria via its tools."""
-    memory = _chat_db_session()
+async def ask_supervisor(user_message: str, session_id: str) -> str:
+    """Run the supervisor agent once for this session. Updates its search_criteria via its tools."""
+    state = _get_session(session_id)
+    memory = _chat_db_session(session_id)
     result = await Runner.run(
         supervisor_agent,
         user_message,
-        context=search_criteria,
+        context=state.search_criteria,
         session=memory,
         run_config=RunConfig(tracing_disabled=True),
     )
-    _save_numbers_to_disk()
+    _save_numbers_to_disk(session_id)
     return result.final_output or "Sorry, I didn't get a reply."
 
 
@@ -155,21 +181,19 @@ async def ask_supervisor(user_message: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _run_listing_search() -> list:
-    listings = search_listings(
-        search_criteria.price,
-        search_criteria.bedrooms,
-        search_criteria.distance_from_campus,
-    )
-    search_criteria.matched_listings = listings
-    _save_numbers_to_disk()
+def _run_listing_search(session_id: str) -> list:
+    """Search the local dataset directly (bypassing the LLM) using this session's saved numbers."""
+    ctx = _get_session(session_id).search_criteria
+    listings = search_listings(ctx.price, ctx.bedrooms, ctx.distance_from_campus)
+    ctx.matched_listings = listings
+    _save_numbers_to_disk(session_id)
     return listings
 
 
-async def find_matching_listings() -> tuple[str, list]:
-    budget = search_criteria.price
-    beds = search_criteria.bedrooms
-    miles = search_criteria.distance_from_campus
+async def find_matching_listings(session_id: str) -> tuple[str, list]:
+    """Ask the filter agent to search + summarize; falls back to a plain search on any failure."""
+    ctx = _get_session(session_id).search_criteria
+    budget, beds, miles = ctx.price, ctx.bedrooms, ctx.distance_from_campus
     prompt = (
         f"Student budget ${budget}/mo, {beds} bedroom(s), within {miles} miles of campus. "
         "Call find_listings, then share your top 3-5 picks."
@@ -178,29 +202,34 @@ async def find_matching_listings() -> tuple[str, list]:
         result = await Runner.run(
             filter_agent,
             prompt,
-            context=search_criteria,
+            context=ctx,
             session=None,
             run_config=RunConfig(tracing_disabled=True),
         )
-        listings = list(search_criteria.matched_listings)
+        listings = list(ctx.matched_listings)
         if not listings:
-            listings = _run_listing_search()
+            listings = _run_listing_search(session_id)
         text = _clean_assistant_text(result.final_output or "")
         if not text.strip():
-            return _intake_done_message(listings), listings
+            return _intake_done_message(ctx, listings), listings
         return text, listings
     except Exception:
-        listings = _run_listing_search()
-        return _intake_done_message(listings), listings
+        listings = _run_listing_search(session_id)
+        return _intake_done_message(ctx, listings), listings
 
 
-# orchestrator.py calls these with (context, session) — we use the one global chat above
-async def run_supervisor_turn(message: str, _context: HousingContext, _session: SQLiteSession) -> str:
-    return await ask_supervisor(message)
+# orchestrator.py calls these with (context, session) — kept for its CLI demo, which always
+# operates on the CLI_SESSION_ID session rather than a per-request session id.
+async def run_supervisor_turn(
+    message: str, _context: HousingContext, _session: SQLiteSession, session_id: str = CLI_SESSION_ID
+) -> str:
+    return await ask_supervisor(message, session_id)
 
 
-async def run_filter_turn(_context: HousingContext, _session: SQLiteSession) -> tuple[str, list]:
-    return await find_matching_listings()
+async def run_filter_turn(
+    _context: HousingContext, _session: SQLiteSession, session_id: str = CLI_SESSION_ID
+) -> tuple[str, list]:
+    return await find_matching_listings(session_id)
 
 
 # ---------------------------------------------------------------------------
@@ -209,6 +238,7 @@ async def run_filter_turn(_context: HousingContext, _session: SQLiteSession) -> 
 
 
 def _is_outside_davis(message: str) -> bool:
+    """True if the message names a city other than Davis (so we can decline to search it)."""
     text = (message or "").lower()
     if "davis" in text or "uc davis" in text:
         return False
@@ -236,6 +266,7 @@ def _outside_davis_reply() -> str:
 
 
 def _is_clearly_davis(message: str) -> bool:
+    """True if the message already names Davis, the zip code, or a known Davis building."""
     text = (message or "").lower()
     if "davis" in text or "uc davis" in text or "95616" in text:
         return True
@@ -255,6 +286,7 @@ def _is_clearly_davis(message: str) -> bool:
 
 
 def _davis_search_followup(message: str) -> str | None:
+    """If the message looks like an address/building but doesn't say where, ask to confirm Davis."""
     text = (message or "").lower().strip()
     if not text:
         return None
@@ -270,6 +302,7 @@ def _davis_search_followup(message: str) -> str | None:
 
 
 def _clean_assistant_text(text: str) -> str:
+    """Strip leaked prompt/tool-call text that the local model sometimes echoes back."""
     if not text:
         return text
     out = text
@@ -292,16 +325,23 @@ def _clean_assistant_text(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", out).strip()
 
 
-async def run_property_search(question: str, session: SQLiteSession | None = None) -> str:
+async def run_property_search(question: str, session_id: str | None = None) -> str:
+    """Answer a one-off question about a specific address/building via the search agent.
+
+    session_id is optional: pass it to persist this Q&A in that session's conversation
+    memory (used when routed to from handle_intake_message); omit it for a stateless,
+    single-turn answer (used by orchestrator.py and the plain /property-search endpoint).
+    """
     if _is_outside_davis(question):
         return _outside_davis_reply()
     followup = _davis_search_followup(question)
     if followup:
         return followup
+    memory = _chat_db_session(session_id) if session_id else None
     result = await Runner.run(
         search_agent,
         question,
-        session=session,
+        session=memory,
         run_config=RunConfig(tracing_disabled=True),
     )
     return _clean_assistant_text(result.final_output or "")
@@ -323,12 +363,12 @@ def _missing_fields(ctx: HousingContext) -> list[str]:
     return missing
 
 
-def _intake_done_message(listings: list) -> str:
+def _intake_done_message(ctx: HousingContext, listings: list) -> str:
     n = len(listings)
     base = (
-        f"Perfect. I saved your filters: budget ${search_criteria.price}, "
-        f"{search_criteria.bedrooms} bedroom(s), within "
-        f"{search_criteria.distance_from_campus} miles from campus."
+        f"Perfect. I saved your filters: budget ${ctx.price}, "
+        f"{ctx.bedrooms} bedroom(s), within "
+        f"{ctx.distance_from_campus} miles from campus."
     )
     if n:
         return f"{base} I found {n} matching listings."
@@ -336,6 +376,7 @@ def _intake_done_message(listings: list) -> str:
 
 
 def _next_question(ctx: HousingContext) -> str:
+    """The next intake question to ask, based on which of the 3 fields is still missing."""
     missing = _missing_fields(ctx)
     if not missing:
         return "Great — I have budget, bedrooms, and distance. I am searching now."
@@ -348,6 +389,7 @@ def _next_question(ctx: HousingContext) -> str:
 
 
 def _intake_reply_looks_bad(text: str) -> bool:
+    """Heuristic check for a local-model reply that leaked tool-call syntax or refused to answer."""
     if not text or len(text.strip()) < 8:
         return True
     lower = text.lower()
@@ -377,19 +419,20 @@ def _intake_starter_reply() -> str:
     )
 
 
-def _clean_intake_reply(user_message: str, raw_assistant: str) -> str:
+def _clean_intake_reply(user_message: str, raw_assistant: str, ctx: HousingContext) -> str:
+    """Pick the best reply to show: the LLM's, or a deterministic fallback if it looks bad."""
     text = (user_message or "").lower()
     if "name" in text and not any(ch.isdigit() for ch in text):
-        return f"I'm Hone, your housing assistant. {_next_question(search_criteria)}"
+        return f"I'm Hone, your housing assistant. {_next_question(ctx)}"
 
     reply = _clean_assistant_text((raw_assistant or "").strip())
 
-    if is_ready(search_criteria):
+    if is_ready(ctx):
         if reply and not _intake_reply_looks_bad(reply):
             return reply
         return (
-            f"Perfect. I saved your filters: budget ${search_criteria.price}, "
-            f"{search_criteria.bedrooms} bedroom(s), within {search_criteria.distance_from_campus} miles."
+            f"Perfect. I saved your filters: budget ${ctx.price}, "
+            f"{ctx.bedrooms} bedroom(s), within {ctx.distance_from_campus} miles."
         )
 
     if reply and not _intake_reply_looks_bad(reply):
@@ -398,10 +441,10 @@ def _clean_intake_reply(user_message: str, raw_assistant: str) -> str:
     if _wants_to_find_place(user_message):
         return _intake_starter_reply()
 
-    return _next_question(search_criteria)
+    return _next_question(ctx)
 
 
-def _apply_regex_intake(message: str) -> None:
+def _apply_regex_intake(message: str, ctx: HousingContext) -> None:
     """
     Deterministic helper (high confidence only).
     - Fills missing fields when phrasing is obvious.
@@ -429,26 +472,27 @@ def _apply_regex_intake(message: str) -> None:
             return bedroom_signal
         return distance_signal
 
-    collected = to_frontend_collected(search_criteria)
+    collected = to_frontend_collected(ctx)
     parsed = intake_step(normalized, collected).get("collected", {})
 
     budget = parsed.get("budget")
     if budget is not None and budget_signal:
-        if search_criteria.price is None or wants_update("budget"):
-            search_criteria.price = budget
+        if ctx.price is None or wants_update("budget"):
+            ctx.price = budget
 
     bedrooms = parsed.get("bedrooms")
     if bedrooms is not None and bedroom_signal:
-        if search_criteria.bedrooms is None or wants_update("bedrooms"):
-            search_criteria.bedrooms = bedrooms
+        if ctx.bedrooms is None or wants_update("bedrooms"):
+            ctx.bedrooms = bedrooms
 
     distance = parsed.get("distance")
     if distance is not None and distance_signal:
-        if search_criteria.distance_from_campus is None or wants_update("distance"):
-            search_criteria.distance_from_campus = distance
+        if ctx.distance_from_campus is None or wants_update("distance"):
+            ctx.distance_from_campus = distance
 
 
 def _field_signals(message: str) -> tuple[bool, bool, bool]:
+    """Whether the message even mentions budget/bedrooms/distance at all (word-level, not values)."""
     text = (message or "").lower()
     normalized = re.sub(r"\b(\d+)\s*bands?\b", lambda m: str(int(m.group(1)) * 1000), text)
     budget = bool(
@@ -463,6 +507,7 @@ def _field_signals(message: str) -> tuple[bool, bool, bool]:
 
 
 def _is_off_topic(message: str) -> bool:
+    """True for general-knowledge questions (population, geography, etc.) with no housing angle."""
     text = (message or "").lower()
     off_terms = (
         "acres",
@@ -501,6 +546,7 @@ def _off_topic_reply() -> str:
 
 
 def _route_intent_fallback(message: str, ctx: HousingContext) -> str:
+    """Deterministic routing used only if the router agent call fails."""
     if _is_off_topic(message):
         return "off_topic"
     budget, bedrooms, distance = _field_signals(message)
@@ -510,6 +556,7 @@ def _route_intent_fallback(message: str, ctx: HousingContext) -> str:
 
 
 async def route_intent(message: str, ctx: HousingContext) -> str:
+    """Ask the router agent which flow this message belongs to: search / intake / intake_filter / off_topic."""
     routing = RoutingContext()
     ready = is_ready(ctx)
     prompt = (
@@ -537,18 +584,15 @@ async def route_intent(message: str, ctx: HousingContext) -> str:
     return _route_intent_fallback(message, ctx)
 
 
-def _listings_for_response() -> list:
-    listings = list(search_criteria.matched_listings)
+def _listings_for_response(ctx: HousingContext) -> list:
+    """Whatever we already matched, or a fresh search if criteria are complete but nothing's cached."""
+    listings = list(ctx.matched_listings)
     if listings:
         return listings
-    if not is_ready(search_criteria):
+    if not is_ready(ctx):
         return []
-    listings = search_listings(
-        search_criteria.price,
-        search_criteria.bedrooms,
-        search_criteria.distance_from_campus,
-    )
-    search_criteria.matched_listings = listings
+    listings = search_listings(ctx.price, ctx.bedrooms, ctx.distance_from_campus)
+    ctx.matched_listings = listings
     return listings
 
 
@@ -560,11 +604,13 @@ def _wants_to_find_place(message: str) -> bool:
     )
 
 
-async def run_intake_turn(message: str) -> str:
-    _apply_regex_intake(message)
-    if is_ready(search_criteria):
-        _save_numbers_to_disk()
-        return _clean_intake_reply(message, "")
+async def run_intake_turn(message: str, session_id: str) -> str:
+    """One intake turn: apply regex parsing, then ask the supervisor agent if fields are still missing."""
+    ctx = _get_session(session_id).search_criteria
+    _apply_regex_intake(message, ctx)
+    if is_ready(ctx):
+        _save_numbers_to_disk(session_id)
+        return _clean_intake_reply(message, "", ctx)
 
     budget_signal, bedroom_signal, distance_signal = _field_signals(message)
     if (
@@ -575,32 +621,33 @@ async def run_intake_turn(message: str) -> str:
     ):
         return _intake_starter_reply()
 
-    before_price = search_criteria.price
-    before_bedrooms = search_criteria.bedrooms
-    before_distance = search_criteria.distance_from_campus
-    raw_assistant = await ask_supervisor(message)
-    _apply_regex_intake(message)
+    before_price = ctx.price
+    before_bedrooms = ctx.bedrooms
+    before_distance = ctx.distance_from_campus
+    raw_assistant = await ask_supervisor(message, session_id)
+    _apply_regex_intake(message, ctx)
     budget_signal, bedroom_signal, distance_signal = _field_signals(message)
     if not budget_signal:
-        search_criteria.price = before_price
+        ctx.price = before_price
     if not bedroom_signal:
-        search_criteria.bedrooms = before_bedrooms
+        ctx.bedrooms = before_bedrooms
     if not distance_signal:
-        search_criteria.distance_from_campus = before_distance
-    return _clean_intake_reply(message, raw_assistant)
+        ctx.distance_from_campus = before_distance
+    return _clean_intake_reply(message, raw_assistant, ctx)
 
 
 def _response(
     assistant: str,
+    ctx: HousingContext,
     listings: list | None = None,
     *,
     warning: str | None = None,
 ) -> dict:
     """Same shape Home.jsx already expects."""
-    done = is_ready(search_criteria)
+    done = is_ready(ctx)
     out = {
         "assistant": assistant,
-        "collected": to_frontend_collected(search_criteria),
+        "collected": to_frontend_collected(ctx),
         "complete": done,
         "intake_complete": done,
         "listings": listings or [],
@@ -610,9 +657,11 @@ def _response(
     return out
 
 
-async def _finish_response(assistant: str, listings: list | None = None, **extra) -> dict:
-    body = _response(assistant, listings, warning=extra.get("warning"))
-    body["messages"] = _ui_messages_list()
+async def _finish_response(
+    assistant: str, ctx: HousingContext, ui_messages: list[dict], listings: list | None = None, **extra
+) -> dict:
+    body = _response(assistant, ctx, listings, warning=extra.get("warning"))
+    body["messages"] = list(ui_messages)
     return body
 
 
@@ -621,41 +670,40 @@ async def _finish_response(assistant: str, listings: list | None = None, **extra
 # ---------------------------------------------------------------------------
 
 
-async def get_current_chat() -> dict:
-    _load_numbers_from_disk()
-    done = is_ready(search_criteria)
+async def get_current_chat(session_id: str = DEFAULT_SESSION_ID) -> dict:
+    """Everything the frontend needs to redraw this session's chat on page load."""
+    state = _get_session(session_id)
+    ctx = state.search_criteria
+    done = is_ready(ctx)
     listings = []
     if done:
-        listings = search_listings(
-            search_criteria.price,
-            search_criteria.bedrooms,
-            search_criteria.distance_from_campus,
-        )
-        search_criteria.matched_listings = listings
+        listings = search_listings(ctx.price, ctx.bedrooms, ctx.distance_from_campus)
+        ctx.matched_listings = listings
     return {
-        "collected": to_frontend_collected(search_criteria),
+        "collected": to_frontend_collected(ctx),
         "complete": done,
         "intake_complete": done,
         "listings": listings,
-        "messages": _ui_messages_list(),
+        "messages": list(state.ui_messages),
     }
 
 
-async def handle_intake_message(message: str, *, new_chat: bool = False) -> dict:
+async def handle_intake_message(message: str, session_id: str = DEFAULT_SESSION_ID, *, new_chat: bool = False) -> dict:
     """
-    POST /api/chat/search-intake — one user message, one JSON response.
+    POST /api/chat/search-intake — one user message, one JSON response, scoped to session_id.
 
-    new_chat=True  →  wipe old chat first (frontend "New chat" button)
+    new_chat=True  →  wipe this session's old chat first (frontend "New chat" button)
     """
     if new_chat:
-        await start_new_chat()
+        await start_new_chat(session_id)
 
-    _load_numbers_from_disk()
-    had_all_three_before = is_ready(search_criteria)
-    _ui_add("user", message)
+    state = _get_session(session_id)
+    ctx = state.search_criteria
+    had_all_three_before = is_ready(ctx)
+    _ui_add(state.ui_messages, "user", message)
 
     try:
-        intent = await route_intent(message, search_criteria)
+        intent = await route_intent(message, ctx)
         listings = []
         assistant = ""
 
@@ -664,27 +712,27 @@ async def handle_intake_message(message: str, *, new_chat: bool = False) -> dict
             listings = []
 
         elif intent == "search":
-            assistant = await run_property_search(message, session=_chat_db_session())
-            listings = _listings_for_response()
+            assistant = await run_property_search(message, session_id=session_id)
+            listings = _listings_for_response(ctx)
 
         elif intent == "intake":
-            assistant = await run_intake_turn(message)
-            if is_ready(search_criteria) and not had_all_three_before:
-                assistant, listings = await find_matching_listings()
+            assistant = await run_intake_turn(message, session_id)
+            if is_ready(ctx) and not had_all_three_before:
+                assistant, listings = await find_matching_listings(session_id)
 
         elif intent == "intake_filter":
-            assistant = await run_intake_turn(message)
-            assistant, listings = await find_matching_listings()
+            assistant = await run_intake_turn(message, session_id)
+            assistant, listings = await find_matching_listings(session_id)
 
         if not assistant.strip() and listings:
             assistant = f"I found {len(listings)} listings matching your search."
 
         assistant = _clean_assistant_text(assistant)
-        _ui_add("assistant", assistant)
-        return await _finish_response(assistant, listings)
+        _ui_add(state.ui_messages, "assistant", assistant)
+        return await _finish_response(assistant, ctx, state.ui_messages, listings)
 
     except Exception as error:
-        intent = await route_intent(message, search_criteria)
+        intent = await route_intent(message, ctx)
         warning = f"Ollama/agents unavailable ({error}). Used simple parsing instead."
 
         if intent == "off_topic":
@@ -695,29 +743,25 @@ async def handle_intake_message(message: str, *, new_chat: bool = False) -> dict
                 "I need Ollama running for property questions. "
                 "You can still search listings by sending budget, bedrooms, and miles from campus."
             )
-            listings = _listings_for_response()
+            listings = _listings_for_response(ctx)
         else:
-            collected = to_frontend_collected(search_criteria)
+            collected = to_frontend_collected(ctx)
             fallback = intake_step(message, collected)
-            search_criteria.price = fallback["collected"].get("budget")
-            search_criteria.bedrooms = fallback["collected"].get("bedrooms")
-            search_criteria.distance_from_campus = fallback["collected"].get("distance")
+            ctx.price = fallback["collected"].get("budget")
+            ctx.bedrooms = fallback["collected"].get("bedrooms")
+            ctx.distance_from_campus = fallback["collected"].get("distance")
             listings = fallback.get("listings") or []
-            if not listings and is_ready(search_criteria):
-                listings = search_listings(
-                    search_criteria.price,
-                    search_criteria.bedrooms,
-                    search_criteria.distance_from_campus,
-                )
-            search_criteria.matched_listings = listings
-            _save_numbers_to_disk()
+            if not listings and is_ready(ctx):
+                listings = search_listings(ctx.price, ctx.bedrooms, ctx.distance_from_campus)
+            ctx.matched_listings = listings
+            _save_numbers_to_disk(session_id)
             assistant = fallback.get("assistant", "")
-            if is_ready(search_criteria):
-                assistant = _intake_done_message(listings)
+            if is_ready(ctx):
+                assistant = _intake_done_message(ctx, listings)
 
         assistant = _clean_assistant_text(assistant)
-        _ui_add("assistant", assistant)
-        body = _response(assistant, listings, warning=warning)
+        _ui_add(state.ui_messages, "assistant", assistant)
+        body = _response(assistant, ctx, listings, warning=warning)
         body["intake_complete"] = body["complete"]
-        body["messages"] = _ui_messages_list()
+        body["messages"] = list(state.ui_messages)
         return body

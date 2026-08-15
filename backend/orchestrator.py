@@ -18,10 +18,12 @@ from chat_service import (
 
 
 def log_agent_switch(agent_name: str) -> None:
+    """Print a small divider so it's obvious which agent is handling the next reply."""
     print(f"\n>>> Switched to: {agent_name}")
 
 
 async def main():
+    """Run the CLI demo: supervisor turns until ready, then filter, then an optional search."""
     await start_new_chat()
     context, session = get_active_chat()
 

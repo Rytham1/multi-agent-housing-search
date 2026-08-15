@@ -226,11 +226,12 @@ yarn-error.log*
 # OS files
 .DS_Store
 
-# Agent chat persistence (local dev)
-backend/data/agent_chat.db
+# Agent chat persistence (local dev). The * also covers SQLite's -shm/-wal/
+# -journal sidecar files, which only exist while a connection is open.
+backend/data/agent_chat.db*
 backend/data/chat_context.json
 
 # The "lib/" rule near the top is a Python packaging rule and unintentionally
 # matches the frontend source folder frontend/src/lib/. Re-include it so
-# helper modules (e.g. support.jsx, sampleListings.js) stay tracked.
+# helper modules (e.g. support.jsx) stay tracked.
 !frontend/src/lib/

@@ -1,3 +1,5 @@
+"""Search Agent — answers free-form questions about one Davis address/building via Tavily web search."""
+
 import os
 
 from dotenv import load_dotenv
@@ -47,10 +49,6 @@ def tavily_search(question: str) -> str:
 search_agent = Agent(
     name="Search Agent",
     model=ollama_model,
-    handoff_description=(
-        "Use when the user asks about pets, parking, pool, or other details "
-        "for one specific address."
-    ),
     instructions=(
         "You answer questions about Davis, CA student housing using tavily_search.\n"
         "Good for: popular buildings, rents, pets, amenities, comparisons, one address.\n"

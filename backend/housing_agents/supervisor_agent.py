@@ -1,3 +1,5 @@
+"""Supervisor Agent — chats with the student to collect budget, bedrooms, and distance."""
+
 import os
 
 from dotenv import load_dotenv
@@ -59,7 +61,7 @@ def set_distance_from_campus(
 
 @function_tool
 def get_housing_context(ctx: RunContextWrapper[HousingContext]) -> str:
-    """Get the housing context."""
+    """Read back whatever budget/bedrooms/distance have been saved so far."""
     return (
         f"Max price: ${ctx.context.price}\n"
         f"Number of bedrooms: {ctx.context.bedrooms}\n"

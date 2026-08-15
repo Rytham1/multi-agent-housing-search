@@ -1,6 +1,7 @@
 // Storage keys. Persisted across reloads.
 const TOKEN_KEY = 'hone_token';
 const USER_KEY = 'hone_user';
+const SESSION_KEY = 'hone_session_id';
 
 // API base. Supports both env var names (VITE_API_BASE_URL preferred, legacy
 // VITE_API_BASE accepted) and falls back to '/api' which works with the
@@ -48,6 +49,21 @@ export function setToken(token) {
 }
 
 // ---------------------------------------------------------------------------
+// Chat session id. One per browser tab (sessionStorage, not localStorage) so
+// the backend can keep each visitor's chat separate — see backend/chat_service.py.
+// Generated once and reused for every request in this tab's lifetime.
+// ---------------------------------------------------------------------------
+
+function getSessionId() {
+  let id = sessionStorage.getItem(SESSION_KEY);
+  if (!id) {
+    id = crypto.randomUUID();
+    sessionStorage.setItem(SESSION_KEY, id);
+  }
+  return id;
+}
+
+// ---------------------------------------------------------------------------
 // Global 401 handler. AuthContext registers a callback here on mount; we
 // fire it on every 401 response so stale auth gets cleared, the user is
 // told, and the app bounces to /login. Implemented as a module-level hook
@@ -70,6 +86,7 @@ async function request(path, { method = 'GET', body, headers = {} } = {}) {
     method,
     headers: {
       'Content-Type': 'application/json',
+      'X-Session-Id': getSessionId(),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...headers,
     },

@@ -31,11 +31,19 @@ Student message
 
 - **`HousingContext`** (`housing_context.py`) — the shared notebook.
 - **`is_ready(context)`** — `True` when budget + bedrooms + distance are all set.
-- **`SQLiteSession`** — stores the **conversation** (what was said). The three numbers live in `chat_context.json` (one file, one chat).
+- **`SQLiteSession`** — stores the **conversation** (what was said), partitioned by session id inside `agent_chat.db`. The three numbers live in `chat_context.json`, a dict keyed by session id.
 
-## MVP: one chat at a time
+## One chat per visitor (per session id)
 
-There is **no multi-thread storage**. Starting a new chat **deletes** the old one:
+Each browser tab gets its own chat. The frontend generates a random id per tab
+(`sessionStorage`, see `frontend/src/api/client.js`) and sends it as the
+**`X-Session-Id`** header on every `/api/chat/*` request; the backend
+(`backend/chat_service.py`) keeps a separate `HousingContext`, conversation
+history, and transcript per session id, so two visitors chatting at the same
+time don't see or overwrite each other's progress. If a request arrives with
+no header (curl, tests), it falls back to one shared `"default"` session.
+
+Starting a new chat **deletes only that session's** history:
 
 - Call **`POST /api/chat/new`**, or send **`"new_chat": true`** on the first message of a new search.
 - The frontend “New chat” button should use one of those before the first message.

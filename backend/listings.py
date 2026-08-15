@@ -1,4 +1,4 @@
-# COPIED THE FUNCTIONS FROM ADAPTER.PY TO LISTINGS.PY
+"""Loads the static RentCast-sourced dataset and adapts/filters it for the frontend."""
 
 import json
 import math

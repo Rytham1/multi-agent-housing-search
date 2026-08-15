@@ -1,5 +1,8 @@
 import { useMemo, useState } from 'react';
 
+// Interactive rent-split calculator on the listing detail page. Seeds fields
+// from the listing's price/deposit, then lets the student edit any of them;
+// everything below is a local, client-side estimate (no backend call).
 export default function ExpenseCalculator({ listing }) {
   const lowestRent = listing?.priceMin || 0;
   const lowestDeposit = listing?.floorPlans?.[0]?.deposit || 0;
@@ -12,6 +15,7 @@ export default function ExpenseCalculator({ listing }) {
   const [petFee, setPetFee] = useState(0);
   const [other, setOther] = useState(0);
 
+  // Rent split evenly across roommates, plus each flat monthly cost in full.
   const perPerson = useMemo(() => {
     const split = Math.max(1, Number(roommates) || 1);
     const total = Number(rent) / split +

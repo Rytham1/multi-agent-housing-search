@@ -1,6 +1,10 @@
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 
+// Route guard: redirects to /login if signed out, then checks role/verification/
+// approval requirements in order, rendering a matching notice if any fail.
+// roles: allowed user.role values (omit to allow any signed-in user).
+// verifiedOnly: require a verified UC Davis student account (see AuthContext).
 export default function ProtectedRoute({ children, roles, verifiedOnly = false }) {
   const { user, loading } = useAuth();
   const location = useLocation();

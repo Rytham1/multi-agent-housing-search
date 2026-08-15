@@ -10,6 +10,11 @@ import {
 } from '../api/client';
 import { useToast } from './ToastContext';
 
+// NOTE: every /auth/* call here is real client code, but the backend
+// (backend/main.py) doesn't implement any /auth/* routes yet — see the
+// README's "Not yet implemented" section. Every call below will 404/fail
+// until that's built.
+
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
@@ -90,6 +95,7 @@ export function AuthProvider({ children }) {
     return () => setUnauthorizedHandler(null);
   }, [navigate, toast]);
 
+  // Email/password sign-in. Throws on failure (caller shows err.message).
   const login = useCallback(async (email, password) => {
     const { token, user } = await api.post('/auth/login', { email, password });
     saveAuth(token, user);
@@ -97,6 +103,8 @@ export function AuthProvider({ children }) {
     return user;
   }, []);
 
+  // Create an account. payload: { name, email, password, role, ... }. Some
+  // signup paths (e.g. pending manager review) return no token/user yet.
   const register = useCallback(async (payload) => {
     const data = await api.post('/auth/register', payload);
     if (data.token && data.user) {
@@ -114,11 +122,13 @@ export function AuthProvider({ children }) {
     return data;
   }, []);
 
+  // Local-only sign-out — clears cached auth, no server call needed.
   const logout = useCallback(() => {
     clearAuth();
     setUser(null);
   }, []);
 
+  // Re-fetch the current user from the server (e.g. after editing a profile field).
   const refresh = useCallback(async () => {
     try {
       const { user: fresh } = await api.get('/auth/me');

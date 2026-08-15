@@ -1,3 +1,5 @@
+"""Shared Ollama model name for every agent (backend/housing_agents/*.py)."""
+
 import os
 
 from dotenv import load_dotenv

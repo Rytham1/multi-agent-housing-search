@@ -1,5 +1,7 @@
 import { Component } from 'react';
 
+// Catches render errors in its subtree (React error boundaries only work as
+// class components) and shows a reload prompt instead of a blank white screen.
 export default class ErrorBoundary extends Component {
     constructor(props) {
         super(props);

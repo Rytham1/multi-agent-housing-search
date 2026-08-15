@@ -64,8 +64,7 @@ Open http://localhost:5173. The Vite proxy forwards `/api/*` to the backend,
 so no extra config is needed for local dev.
 
 > If you see `http proxy error: /api/listings ... ECONNREFUSED`, the backend
-> in Terminal 1 isn't running. Start it and refresh. (The frontend also falls
-> back to built-in sample listings and shows a banner, so the UI never hard-crashes.)
+> in Terminal 1 isn't running. Start it and refresh.
 
 ---
 
@@ -79,8 +78,13 @@ The backend currently exposes the routes the frontend search flow needs:
 | `GET /api/listings`        | `{ "listings": [...], "total": N }` (see filters)    |
 | `GET /api/listings/{id}`   | `{ "listing": {...} }`, or `404 { "error": ... }`    |
 | `POST /api/chat/search-intake` | One chat turn; see `backend/docs/AGENT_FLOW.md` |
-| `POST /api/chat/new`           | Wipe chat and start over (MVP: one thread only) |
-| `GET /api/chat/session`        | Current chat: `messages`, `collected`, `complete` |
+| `POST /api/chat/new`           | Wipe this session's chat and start over |
+| `GET /api/chat/session`        | This session's chat: `messages`, `collected`, `complete` |
+
+All three `/api/chat/*` routes are scoped per visitor via an `X-Session-Id`
+header the frontend generates automatically (see `frontend/src/api/client.js`
+and `backend/docs/AGENT_FLOW.md`) — two people chatting at once no longer
+share or overwrite each other's progress.
 
 ### `GET /api/listings` query params
 
@@ -102,12 +106,13 @@ results instead of an empty list):
 
 ### How the data is shaped
 
-`data/listings.json` stores RentCast-shaped records. `backend/adapter.py` is a
-small, pure layer that translates them into the shape the frontend's
-`ListingCard` expects (`_id`, `name`, `address`, `priceMin/Max`,
-`bedroomsMin/Max`, etc.) and applies the filters above. The agents' logic is
-left untouched; the listing filter mirrors the concept in
-`backend/agents/filter_agent.py`.
+`data/listings.json` stores RentCast-shaped records. `backend/listings.py`
+loads and adapts them into the shape the frontend's `ListingCard` expects
+(`_id`, `name`, `address`, `priceMin/Max`, `bedroomsMin/Max`, etc.) and
+applies the filters above; `backend/adapter.py` re-exports those helpers plus
+a deterministic regex-based chat-intake fallback used when the LLM path
+fails. The same filtering concept (budget/bedrooms/distance) is reused by
+`backend/housing_agents/filter_agent.py` for the chat flow.
 
 ---
 
@@ -123,9 +128,8 @@ and distance are collected — then the filter agent fills `listings`.
 Agents need extra setup:
 
 - **Ollama** running locally with a model (default `llama3.1`; set `OLLAMA_MODEL` to use another)
-  (`supervisor_agent.py`, `search_agent*.py` point at `http://localhost:11434`).
-- A **`TAVILY_API_KEY`** for `search_agentv2.py` (web enrichment).
-- A **`GROQ_API_KEY`** for `groq_client.py`.
+  — every agent in `backend/housing_agents/` points at `http://localhost:11434`.
+- A **`TAVILY_API_KEY`** for `backend/housing_agents/search_agent.py` (web enrichment).
 
 Put any keys in a local `.env` file (never commit it):
 
@@ -133,10 +137,26 @@ Put any keys in a local `.env` file (never commit it):
 # .env (repo root) — DO NOT COMMIT
 OLLAMA_MODEL=llama3.1
 TAVILY_API_KEY=...
-GROQ_API_KEY=...
 ```
 
 These keys are **not** required to run the listing search flow above.
+
+---
+
+## Not yet implemented
+
+The frontend has full pages/UI for accounts and a few other features, but the
+backend doesn't implement matching routes yet — this is a known scope
+boundary, not an oversight:
+
+- **Accounts** — Login/Signup/Google sign-in/manager applications
+  (`frontend/src/context/AuthContext.jsx` calls `/auth/*`, which doesn't
+  exist server-side). Those pages show an in-app notice explaining this.
+- **Dashboards** — student Dashboard, Manager Dashboard, Admin Dashboard.
+- **Messaging, listing claims, reviews, and sublease posting/editing.**
+
+What *does* work end-to-end without any account: browsing/searching listings
+(`/api/listings`) and the guided chat search (`/api/chat/*`).
 
 ---
 

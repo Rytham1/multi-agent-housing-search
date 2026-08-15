@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import GoogleSignInButton from '../components/GoogleSignInButton.jsx';
+import AccountsNotice from '../components/AccountsNotice.jsx';
 
 export default function SignupPage() {
   const { register, loginWithGoogle } = useAuth();
@@ -64,6 +65,8 @@ export default function SignupPage() {
           verified UC Davis students can post subleases or leave verified
           reviews.
         </p>
+
+        <AccountsNotice />
 
         {/* Primary: Google */}
         <div className="bg-white/70 rounded-2xl p-4">

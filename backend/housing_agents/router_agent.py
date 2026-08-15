@@ -1,3 +1,5 @@
+"""Router Agent — the first stop for every chat message; picks which flow handles it."""
+
 from dataclasses import dataclass
 
 from openai import AsyncOpenAI
@@ -19,29 +21,35 @@ ollama_model = OpenAIChatCompletionsModel(
 
 @dataclass
 class RoutingContext:
+    """Scratch value the router agent writes its decision into (see chat_service.route_intent)."""
+
     intent: str = "intake"
 
 
 @function_tool
 def pick_intake(ctx: RunContextWrapper[RoutingContext]) -> str:
+    """Route to the intake flow: user is still giving budget/bedrooms/distance."""
     ctx.context.intent = "intake"
     return "ok"
 
 
 @function_tool
 def pick_intake_filter(ctx: RunContextWrapper[RoutingContext]) -> str:
+    """Route to intake-then-filter: criteria are already complete, re-run the search."""
     ctx.context.intent = "intake_filter"
     return "ok"
 
 
 @function_tool
 def pick_search(ctx: RunContextWrapper[RoutingContext]) -> str:
+    """Route to the web-search flow: user is asking about one specific address/building."""
     ctx.context.intent = "search"
     return "ok"
 
 
 @function_tool
 def pick_off_topic(ctx: RunContextWrapper[RoutingContext]) -> str:
+    """Route to the off-topic reply: message isn't about Davis student housing at all."""
     ctx.context.intent = "off_topic"
     return "ok"
 
